@@ -141,10 +141,16 @@ fn runnable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        // Not one that group or others may rewrite.
+        // Not one that group or others may rewrite, nor one they could swap
+        // out through a folder they may write to.
+        let folder_closed = path
+            .parent()
+            .and_then(|dir| std::fs::metadata(dir).ok())
+            .is_some_and(|dir| dir.permissions().mode() & 0o022 == 0);
         meta.is_file()
             && meta.permissions().mode() & 0o111 != 0
             && meta.permissions().mode() & 0o022 == 0
+            && folder_closed
     }
     #[cfg(not(unix))]
     {
@@ -326,6 +332,9 @@ fn process(program: &Path, args: &[String], dir: &Path) -> Command {
     #[cfg(unix)]
     {
         command.env_clear();
+        if let Ok(path) = std::env::join_paths(search_dirs(dir)) {
+            command.env("PATH", path);
+        }
         for (key, value) in std::env::vars_os() {
             let keep = key.to_str().is_some_and(|key| {
                 matches!(key, "HOME" | "USER" | "LOGNAME" | "TMPDIR" | "LANG")
