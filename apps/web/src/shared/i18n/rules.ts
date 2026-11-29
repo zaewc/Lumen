@@ -11,6 +11,7 @@ export const RULE_IDS = [
   "protect.cloud-backed",
   "protect.in-use",
   "protect.app-running",
+  "protect.security-software",
   "protect.in-use-partial",
   "protect.in-use-unknown",
   "protect.not-observed",
@@ -35,6 +36,10 @@ export const RULE_IDS = [
   "classify.app-cache",
   "classify.app-state",
   "classify.orphan",
+  "classify.scratch",
+  "classify.scratch-recent",
+  "classify.scratch-age-unknown",
+  "classify.scratch-report",
   "jev.demote",
 ] as const;
 

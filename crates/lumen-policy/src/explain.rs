@@ -22,6 +22,7 @@ fn template(rule: &str) -> Option<String> {
             "Kept: it is synced with a cloud service, so removing it here could remove it everywhere."
         }
         "protect.in-use" => "Kept: a running process is using it.",
+        "protect.security-software" => "Kept: it belongs to security software.",
         "protect.app-running" => {
             "Kept: the app it belongs to is running. Quit the app, then scan again to clean this up."
         }
@@ -76,6 +77,12 @@ fn template(rule: &str) -> Option<String> {
             "Kept: it holds an application's own data, settings or documents; Lumen leaves it alone."
         }
         "classify.orphan" => "Review: the application it belongs to appears to be uninstalled.",
+        "classify.scratch" => "Review: it is in your log or temporary folder.",
+        "classify.scratch-recent" => "Kept: it changed recently, so something may still need it.",
+        "classify.scratch-age-unknown" => "Kept: Lumen could not tell when it last changed.",
+        "classify.scratch-report" => {
+            "Kept: it is or holds a crash or diagnostic report you may need."
+        }
         "jev.demote" => "Review: the optional AI review advised caution.",
         _ => return None,
     };

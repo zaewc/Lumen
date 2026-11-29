@@ -67,7 +67,6 @@ export const en = {
       quarantine: "In Quarantine",
       atLeast: (size: string) => `at least ${size}`,
       found: (n: string) => `${n} read`,
-      openExplore: "Open Explore",
       showProgress: "Show progress",
       cleaned: (n: number, size: string) => `${items(n)} (${size}) moved to Quarantine.`,
       none: "No scan yet. Scan your disk to explore its contents and the evidence behind each decision.",
@@ -91,7 +90,7 @@ export const en = {
       ownCommand: "Own command",
       xcodeManage: "Manage runtimes in Xcode › Settings › Components.",
       dockerManage:
-        "Docker's unused count includes volumes and stopped containers, which can hold data you need. Its cleanup runs only from Explore, after you confirm the full command, and keeps volumes.",
+        "Docker's unused count includes volumes and stopped containers, which can hold data you need. Its cleanup runs only after you confirm the full command, and keeps volumes.",
       sharedStoreNote: "Projects link to this store. Its own command keeps what they still use.",
       cacheNote: "Downloaded again when needed.",
     },
@@ -236,10 +235,13 @@ export const en = {
     failed: "Lumen could not decide about what it found. Your files are unchanged.",
   },
   results: {
+    search: "Search names, paths, app IDs",
     apps: {
       part: "The app itself",
       proposed: (size: string) => `${size} proposed`,
       notMeasured: "Size unknown",
+      smallGroup: (n: number) => `${n} small ${n === 1 ? "app or package" : "apps and packages"}`,
+      systemGroup: (n: number) => `${n} system ${n === 1 ? "app" : "apps"}`,
       checking: "Checking whether it can move…",
       refused: "This app can’t be moved now.",
       moved: (n: number) => `Moved ${n} ${n === 1 ? "app" : "apps"} to Quarantine.`,
@@ -247,9 +249,6 @@ export const en = {
       copiesMoved: (n: number) => `Moved ${n} ${n === 1 ? "copy" : "copies"} to Quarantine.`,
       copiesNotMoved: (n: number) => `${n} ${n === 1 ? "copy was" : "copies were"} not moved.`,
       title: "Apps",
-      seeAll: "See all installed apps",
-      outside: (n: number) =>
-        `${count(n)} more ${n === 1 ? "app is" : "apps are"} in places this scan did not read.`,
     },
     map: {
       label: "Map of the assessed items, by size",
@@ -272,10 +271,14 @@ export const en = {
       app_cache: "App caches",
       removed_app: "Left by removed apps",
       app_data: "App data",
+      logs: "Log files",
+      temporary: "Temporary files",
       other: "Other",
     },
     removedNote:
       "The apps are gone, but their data is still here. Check that you don't need it before moving it.",
+    removedHeld: (app: string) =>
+      `${app} is in Quarantine. If you restore it, it uses this data again.`,
     commandNote:
       "Only their tool should remove these. Open one to run its command; check what it removes first, as it cannot be undone.",
     status: {
@@ -568,7 +571,7 @@ export const en = {
     loadFailed: "Lumen could not load Quarantine.",
     empty: "Quarantine is empty",
     emptyHint: "Items you clean up wait here, so you can restore them if you change your mind.",
-    goCleanUp: "Open Explore",
+    goCleanUp: "Open Storage",
     interrupted: (n: number) =>
       `A clean-up stopped partway, and Lumen cannot tell where ${n === 1 ? "this item is" : `these ${count(n)} items are`}. Lumen did not remove ${n === 1 ? "it" : "them"}. Check where ${n === 1 ? "it was" : "they were"}:`,
     selection: {
@@ -654,21 +657,14 @@ export const en = {
   apps: {
     order: { label: "Order", name: "By name", size: "By size" },
     title: "Apps",
-    desktopOnly: "Lumen lists installed apps in the desktop app.",
     reading: "Reading installed apps…",
     readAgain: "Read again",
     loadFailed: "Lumen couldn't read the installed apps.",
     search: "Search apps",
-    showAll: (n: number) => `Show dependencies and hidden items (${n})`,
-    none: "No apps match.",
     protected: "Part of the system",
     protectedTip: "Lumen never removes this.",
     partial: (names: string) =>
       `Some lists were read only in part, so apps may be missing: ${names}.`,
-    readOnly:
-      "This list is read from your computer and stays on it. An app moves only after you confirm.",
-    readOnlyAi:
-      "While AI review is on, the names, publishers and versions of these apps are sent to it, without paths. An app moves only after you confirm.",
     move: {
       action: "Move to Quarantine…",
       title: (name: string) => `Move “${name}” to Quarantine?`,
@@ -683,6 +679,10 @@ export const en = {
       atLeast: (size: string) => `At least ${size}`,
       expires: (date: string) => `This preview expires at ${date}, 24 hours after it was made.`,
       moved: (name: string) => `Moved “${name}” to Quarantine.`,
+      byHelper:
+        "Another account installed this app, so Lumen's administrator helper moves it into your Quarantine after checking it again.",
+      helperHint:
+        "Another account installed this app. To move it, turn on the administrator helper in Settings.",
       noSpace: "Space is freed only when you remove the app for good from Quarantine.",
       changed: "The app changed. Close this preview and check it again.",
       failedMove: "Lumen could not finish moving the app.",
@@ -698,7 +698,7 @@ export const en = {
         goes_to_quarantine:
           "You can restore the app until you remove it for good. Lumen never removes it automatically.",
         library_data_stays:
-          "Its data in ~/Library stays. After a new scan, you can review that data in Explore.",
+          "Its data in ~/Library stays. After a new scan, you can review that data in Storage.",
       },
       locations: {
         source: "The app is still in its original location.",
@@ -720,6 +720,10 @@ export const en = {
         running: "This app is running. Quit it and check again.",
         store_unknown: "Lumen could not check whether this drive has a quarantine store.",
         no_store_on_volume: "This drive has no quarantine store.",
+        security_unknown: "Lumen could not check whether this is security software.",
+        security_software: "This is security software. Remove it with its own uninstaller.",
+        managed_unknown: "Lumen could not check whether your organization manages this app.",
+        managed: "Your organization may manage this app, so Lumen leaves it to its administrator.",
       } satisfies { readonly [R in UninstallReasonView]: string },
     },
     facts: {
@@ -742,6 +746,22 @@ export const en = {
       needs: (n: number) => `It needs ${count(n)} other ${n === 1 ? "package" : "packages"}.`,
       background: (n: number) =>
         `${count(n)} background ${n === 1 ? "item runs" : "items run"} with it.`,
+    },
+    relations: {
+      needs: "What it needs",
+      neededBy: "What needs it",
+      atLeast: (n: number) => `at least ${count(n)}`,
+      unread: "Lumen couldn't read the records, so this is unknown.",
+      verified: "verified",
+      candidate: "one of several candidates",
+      records: {
+        homebrew: "Homebrew",
+        receipt: "installer receipt",
+        dpkg: "dpkg",
+        pacman: "pacman",
+        rpm: "RPM",
+        other: "another record",
+      },
     },
     ai: {
       explaining: "AI review is explaining the apps…",
@@ -819,7 +839,8 @@ export const en = {
         title: "Administrator helper",
         intro:
           "For cleaning up what needs administrator rights, such as apps another account installed. Lumen's safety rules stay the same, and anything moved can be restored from Quarantine.",
-        notYet: "For now it only checks the connection; it moves nothing.",
+        scope:
+          "It moves only apps another account installed in /Applications, after checking them again, into the Quarantine of whoever asked. Once it is on, every account on this Mac can use it.",
         off: "Off.",
         waiting:
           "Allow Lumen in System Settings › General › Login Items. It asks for an administrator password.",
@@ -896,6 +917,7 @@ export const en = {
       "protect.in-use": "Kept: a running app is using it.",
       "protect.app-running":
         "Kept: the app it belongs to is running. Quit the app, then scan again to clean this up.",
+      "protect.security-software": "Kept: it belongs to security software.",
       "protect.in-use-partial":
         "Kept: no app Lumen can see uses it, but Lumen could not check every app.",
       "protect.in-use-unknown": "Kept: Lumen has not checked whether anything uses it.",
@@ -931,6 +953,10 @@ export const en = {
       "classify.app-state":
         "Kept: it holds an app's own data, settings or documents, so Lumen leaves it alone.",
       "classify.orphan": "Needs review: the app it belongs to seems to be uninstalled.",
+      "classify.scratch": "Needs review: it is in your log or temporary folder.",
+      "classify.scratch-recent": "Kept: it changed recently, so something may still need it.",
+      "classify.scratch-age-unknown": "Kept: Lumen couldn't tell when it last changed.",
+      "classify.scratch-report": "Kept: it is or holds a crash or diagnostic report you may need.",
       "jev.demote": "Needs review: AI review advised caution.",
     } satisfies { readonly [R in RuleId]: string },
   },

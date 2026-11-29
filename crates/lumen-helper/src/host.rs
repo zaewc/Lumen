@@ -11,7 +11,10 @@
 //!   into `/Library/Application Support/Lumen/Quarantine/<uid>/`. The store's
 //!   directories are created mode 0700 and must belong to the user the helper
 //!   runs as, root, and be writable by no one else, or the executor refuses
-//!   them (ADR-0015); the store is kept out of Time Machine like Lumen's own.
+//!   them (ADR-0015); the store is kept out of Time Machine like Lumen's own;
+//! - what it holds: its record next to each item, read from the caller's
+//!   store, and the same executor to locate, restore (by handle, without
+//!   replacing) and finalize (after checking the whole held tree) the item.
 //!
 //! The paths are fields so that tests run the same code on fixtures, without
 //! privileges (ADR-0063 rule 9).
@@ -27,8 +30,8 @@ use lumen_application::CancelToken;
 use lumen_application::helper::HelperHost;
 use lumen_application::helper::gate::{APPLICATIONS, HelperEvidence};
 use lumen_application::ports::{
-    ExecutionFailure, InUse, InUseProbe as _, InventoryReport, InventorySource as _, PreparedItem,
-    QuarantineExecutor as _,
+    ExecutionFailure, InUse, InUseProbe as _, InventoryReport, InventorySource as _, Located,
+    PreparedItem, QuarantineExecutor as _, Removal, RestoreFailure, RestoredItem,
 };
 use lumen_application::uninstall::BundleEvidence;
 use lumen_application::uninstall::evidence::{Lookup, helper_folders, linked_services};
@@ -36,8 +39,10 @@ use lumen_domain::{
     AppId, AppIdScheme, Application, FileId, FileIdentity, ItemLocation, OperationId,
     QuarantineFailure, RawPath, Timestamp, UntrustedText, VolumeId,
 };
-use lumen_fs_exec::{Executor, StoreError, open_store, recorded_identity};
-use lumen_platform_macos::{LaunchdInventory, ProcessProbe, accounts, bundle_identifier};
+use lumen_fs_exec::{Executor, StoreError, open_store, read_sidecar, recorded_identity};
+use lumen_platform_macos::{
+    LaunchdInventory, ProcessProbe, accounts, bundle_identifier, management,
+};
 
 /// Where the helper's stores live.
 const STORE_BASE: &str = "/Library/Application Support";
@@ -55,8 +60,6 @@ pub(crate) struct Mac {
     pub(crate) applications: PathBuf,
     /// The folder the stores are created in.
     pub(crate) store_base: PathBuf,
-    /// Whether an account is an administrator.
-    pub(crate) administrator: fn(u32) -> Option<bool>,
     /// An account's home folder.
     pub(crate) home: fn(u32) -> Option<PathBuf>,
     /// The background items of the system and of the account with this home.
@@ -65,6 +68,12 @@ pub(crate) struct Mac {
     pub(crate) running: fn(&RawPath) -> Option<bool>,
     /// Whether any process uses an item.
     pub(crate) in_use: fn(&RawPath, &FileIdentity) -> InUse,
+    /// Whether a bundle's signature carries the Endpoint Security
+    /// entitlement (security software).
+    pub(crate) security_software: fn(&Path) -> Option<bool>,
+    /// Whether an organization may manage the app with this bundle
+    /// identifier (MDM enrollment or managed preferences).
+    pub(crate) managed: fn(&str) -> Option<bool>,
 }
 
 impl std::fmt::Debug for Mac {
@@ -118,7 +127,6 @@ impl Mac {
         Self {
             applications: PathBuf::from(OsStr::from_bytes(APPLICATIONS)),
             store_base: PathBuf::from(STORE_BASE),
-            administrator: accounts::administrator,
             home: accounts::home,
             services: |home| {
                 LaunchdInventory::for_home(Some(home))
@@ -127,7 +135,18 @@ impl Mac {
             },
             running: |bundle| ProcessProbe.snapshot().running(bundle),
             in_use: |path, identity| ProcessProbe.probe(path, identity),
+            // `codesign` runs as `nobody`, so root never parses a binary
+            // another account could have written.
+            security_software: |bundle| {
+                management::endpoint_security_client(bundle, management::Run::AsNobody)
+            },
+            managed: management::managed,
         }
+    }
+
+    /// The executor for `caller`'s store.
+    fn executor(&self, caller: u32) -> Executor {
+        Executor::new(&self.store_base, names(caller))
     }
 
     /// `path`, one name directly in `/Applications`, on this host.
@@ -170,10 +189,6 @@ impl Mac {
 }
 
 impl HelperHost for Mac {
-    fn administrator(&self, uid: u32) -> Option<bool> {
-        (self.administrator)(uid)
-    }
-
     fn observe(&self, caller: u32, path: &RawPath) -> HelperEvidence {
         let native = self.native(path);
         let meta = native
@@ -199,6 +214,11 @@ impl HelperHost for Mac {
                 store_on_volume: store
                     .zip(meta.as_ref())
                     .map(|(store, meta)| store == meta.dev()),
+                security_software: bundle.and_then(self.security_software),
+                // The identifier read by handle, as for the background items.
+                managed: bundle
+                    .and_then(bundle_identifier)
+                    .and_then(|id| (self.managed)(&id)),
             },
             identity: meta.as_ref().and_then(identity),
             owner: meta.as_ref().map(std::os::unix::fs::MetadataExt::uid),
@@ -262,7 +282,7 @@ impl HelperHost for Mac {
                 }));
             }
         }
-        Executor::new(&self.store_base, names).quarantine(item, operation, record)
+        self.executor(caller).quarantine(item, operation, record)
     }
 
     fn now(&self) -> Timestamp {
@@ -275,6 +295,49 @@ impl HelperHost for Mac {
             })
             .unwrap_or(Timestamp::UNIX_EPOCH)
     }
+
+    fn record(&self, caller: u32, operation: OperationId) -> Option<Vec<u8>> {
+        let names = names(caller);
+        let refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+        let volume = std::fs::metadata(&self.store_base).ok()?.dev();
+        let store = open_store(&self.store_base, &refs, volume).ok()?;
+        read_sidecar(&store, operation.to_string().as_bytes()).ok()
+    }
+
+    fn locate(&self, caller: u32, item: &PreparedItem, operation: OperationId) -> Located {
+        self.executor(caller).locate(item, operation)
+    }
+
+    fn restore(
+        &self,
+        caller: u32,
+        item: &PreparedItem,
+        operation: OperationId,
+    ) -> Result<RestoredItem, RestoreFailure> {
+        self.executor(caller).restore(item, operation)
+    }
+
+    fn held(
+        &self,
+        caller: u32,
+        item: &PreparedItem,
+        operation: OperationId,
+    ) -> Option<(RawPath, FileIdentity)> {
+        self.executor(caller).held(item, operation)
+    }
+
+    fn finalize(
+        &self,
+        caller: u32,
+        item: &PreparedItem,
+        operation: OperationId,
+    ) -> Result<(), Removal> {
+        self.executor(caller).finalize(item, operation)
+    }
+
+    fn forget(&self, caller: u32, item: &PreparedItem, operation: OperationId) -> bool {
+        self.executor(caller).forget(item, operation)
+    }
 }
 
 #[cfg(test)]
@@ -286,8 +349,8 @@ mod tests {
 
     use lumen_application::helper::gate::Reason;
     use lumen_application::helper::{
-        HeldRecord, HelperRequest, HelperResponse, PROTOCOL, QuarantineRequest, answer, request,
-        response,
+        FinalizeRefusal, HeldRecord, HeldRequest, HelperRequest, HelperResponse, PROTOCOL,
+        QuarantineRequest, RestoreRefusal, Whereabouts, answer, request, response,
     };
     use lumen_application::uninstall::Ineligible;
     use lumen_domain::{EvidenceHash, SourceName, SourceStatus};
@@ -303,7 +366,7 @@ mod tests {
         std::fs::metadata(std::env::temp_dir()).map_or(0, |m| m.uid())
     }
 
-    /// An administrator who is not the fixture's owner.
+    /// An account that is not the fixture's owner.
     fn caller() -> u32 {
         me().wrapping_add(1)
     }
@@ -337,7 +400,6 @@ mod tests {
         let mac = Mac {
             applications: root.join("Applications"),
             store_base: root.join("Support"),
-            administrator: |_| Some(true),
             home: |_| Some(PathBuf::from("/var/empty")),
             services: |_| InventoryReport {
                 source: SourceName::new("test").unwrap_or_else(|_| unreachable!()),
@@ -348,6 +410,8 @@ mod tests {
             },
             running: |_| Some(false),
             in_use: |_, _| InUse::No,
+            security_software: |_| Some(false),
+            managed: |_| Some(false),
         };
         (fx, mac)
     }
@@ -523,6 +587,35 @@ mod tests {
     }
 
     #[test]
+    fn security_software_and_managed_apps_stay_and_unknown_refuses() {
+        type Case = (fn(&mut Mac), Ineligible);
+        let cases: [Case; 4] = [
+            (
+                |m| m.security_software = |_| Some(true),
+                Ineligible::SecuritySoftware,
+            ),
+            (
+                |m| m.security_software = |_| None,
+                Ineligible::SecurityUnknown,
+            ),
+            (|m| m.managed = |_| Some(true), Ineligible::Managed),
+            (|m| m.managed = |_| None, Ineligible::ManagedUnknown),
+        ];
+        for (change, reason) in cases {
+            let (_fx, mut mac) = computer(&app("Word.app"));
+            change(&mut mac);
+            assert_eq!(
+                ask(&mac, caller(), "Word.app", identity_of(&mac, "Word.app")),
+                Some(HelperResponse::Ineligible {
+                    reasons: vec![Reason::Gate(reason)]
+                }),
+                "{reason:?}"
+            );
+            assert!(mac.applications.join("Word.app").is_dir());
+        }
+    }
+
+    #[test]
     fn a_store_someone_else_could_reach_is_refused_and_nothing_moves() {
         let (_fx, mac) = computer(&app("Word.app"));
         std::fs::create_dir(mac.store_base.join("Lumen")).unwrap_or_else(|e| unreachable!("{e}"));
@@ -554,7 +647,8 @@ mod tests {
             target: "../../Word.app/Contents/Info.plist".into(),
         });
         let (_fx, mut mac) = computer(&nodes);
-        // The Info.plist that is a link is not read: the check is unknown.
+        // The Info.plist that is a link is not read: without the identifier,
+        // the background items and management checks are unknown.
         let linked = ask(
             &mac,
             caller(),
@@ -564,7 +658,10 @@ mod tests {
         assert_eq!(
             linked,
             Some(HelperResponse::Ineligible {
-                reasons: vec![Reason::Gate(Ineligible::ServicesUnknown)]
+                reasons: vec![
+                    Reason::Gate(Ineligible::ServicesUnknown),
+                    Reason::Gate(Ineligible::ManagedUnknown)
+                ]
             })
         );
         // An item labelled with the bundle's identifier keeps it in place.
@@ -591,6 +688,149 @@ mod tests {
             })
         );
         assert!(mac.applications.join("Word.app").is_dir());
+    }
+
+    fn held(
+        mac: &Mac,
+        caller: u32,
+        verb: fn(HeldRequest) -> HelperRequest,
+    ) -> Option<HelperResponse> {
+        let body = request(&verb(HeldRequest {
+            protocol: PROTOCOL,
+            operation: OPERATION.parse().unwrap_or_else(|_| unreachable!()),
+        }));
+        response(&answer(&body, caller, "0.11.0", mac))
+    }
+
+    #[test]
+    fn a_held_app_is_located_and_restored_from_the_helpers_record() {
+        let (_fx, mac) = computer(&app("Word.app"));
+        let id = identity_of(&mac, "Word.app");
+        assert!(matches!(
+            ask(&mac, caller(), "Word.app", id.clone()),
+            Some(HelperResponse::Quarantined { .. })
+        ));
+        let located = |whereabouts| Some(HelperResponse::Located { whereabouts });
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Locate),
+            located(Whereabouts::InStore)
+        );
+        // Another account holds nothing under that operation.
+        for verb in [
+            HelperRequest::Locate,
+            HelperRequest::Restore,
+            HelperRequest::Finalize,
+        ] {
+            assert_eq!(
+                held(&mac, caller() + 1, verb),
+                Some(HelperResponse::NotHeld)
+            );
+        }
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Restore),
+            Some(HelperResponse::Restored {
+                parent_replaced: false,
+                matches_record: true
+            })
+        );
+        assert_eq!(identity_of(&mac, "Word.app"), id);
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Locate),
+            located(Whereabouts::AtSource)
+        );
+        // Another account cannot drop this caller's record.
+        assert_eq!(
+            held(&mac, caller() + 1, HelperRequest::Forget),
+            Some(HelperResponse::NotHeld)
+        );
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Finalize),
+            Some(HelperResponse::NotFinalized {
+                reason: FinalizeRefusal::AtSource
+            })
+        );
+        assert!(mac.applications.join("Word.app").is_dir());
+        // Once back, its record can be dropped; then nothing is held.
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Forget),
+            Some(HelperResponse::Forgotten)
+        );
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Locate),
+            Some(HelperResponse::NotHeld)
+        );
+        assert!(mac.applications.join("Word.app").is_dir());
+    }
+
+    #[test]
+    fn a_held_item_keeps_its_record() {
+        let (_fx, mac) = computer(&app("Word.app"));
+        let id = identity_of(&mac, "Word.app");
+        assert!(matches!(
+            ask(&mac, caller(), "Word.app", id),
+            Some(HelperResponse::Quarantined { .. })
+        ));
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Forget),
+            Some(HelperResponse::NotForgotten)
+        );
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Locate),
+            Some(HelperResponse::Located {
+                whereabouts: Whereabouts::InStore
+            })
+        );
+    }
+
+    #[test]
+    fn a_restore_never_replaces_what_now_has_the_name() {
+        let (_fx, mac) = computer(&app("Word.app"));
+        let id = identity_of(&mac, "Word.app");
+        assert!(matches!(
+            ask(&mac, caller(), "Word.app", id),
+            Some(HelperResponse::Quarantined { .. })
+        ));
+        std::fs::create_dir(mac.applications.join("Word.app"))
+            .unwrap_or_else(|e| unreachable!("{e}"));
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Restore),
+            Some(HelperResponse::NotRestored {
+                reason: RestoreRefusal::NameTaken,
+                left: ItemLocation::Quarantine
+            })
+        );
+        assert!(store(&mac, caller()).join(OPERATION).is_dir());
+    }
+
+    #[test]
+    fn a_held_app_nothing_uses_is_removed_for_good_with_its_record() {
+        let (_fx, mut mac) = computer(&app("Word.app"));
+        let id = identity_of(&mac, "Word.app");
+        assert!(matches!(
+            ask(&mac, caller(), "Word.app", id),
+            Some(HelperResponse::Quarantined { .. })
+        ));
+        mac.in_use = |_, _| InUse::Partial { unseen: Some(1) };
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Finalize),
+            Some(HelperResponse::NotFinalized {
+                reason: FinalizeRefusal::InUse
+            })
+        );
+        assert!(store(&mac, caller()).join(OPERATION).is_dir());
+        mac.in_use = |_, _| InUse::No;
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Finalize),
+            Some(HelperResponse::Finalized)
+        );
+        let left = std::fs::read_dir(store(&mac, caller()))
+            .unwrap_or_else(|e| unreachable!("{e}"))
+            .count();
+        assert_eq!(left, 0, "the item and the helper's record are gone");
+        assert_eq!(
+            held(&mac, caller(), HelperRequest::Locate),
+            Some(HelperResponse::NotHeld)
+        );
     }
 
     #[test]

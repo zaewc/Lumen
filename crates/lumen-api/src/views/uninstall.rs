@@ -47,6 +47,16 @@ pub enum UninstallReasonView {
     StoreUnknown,
     /// Its drive has no quarantine store.
     NoStoreOnVolume,
+    /// Whether it is security software could not be told.
+    SecurityUnknown,
+    /// It is security software (its signature carries the Endpoint Security
+    /// entitlement); remove it with its own uninstaller.
+    SecuritySoftware,
+    /// Whether an organization manages it could not be told.
+    ManagedUnknown,
+    /// An organization may manage it (the Mac is enrolled in MDM, or managed
+    /// preferences exist for it); its administrator removes it.
+    Managed,
 }
 
 impl From<Ineligible> for UninstallReasonView {
@@ -65,6 +75,10 @@ impl From<Ineligible> for UninstallReasonView {
             Ineligible::Running => Self::Running,
             Ineligible::StoreUnknown => Self::StoreUnknown,
             Ineligible::NoStoreOnVolume => Self::NoStoreOnVolume,
+            Ineligible::SecurityUnknown => Self::SecurityUnknown,
+            Ineligible::SecuritySoftware => Self::SecuritySoftware,
+            Ineligible::ManagedUnknown => Self::ManagedUnknown,
+            Ineligible::Managed => Self::Managed,
         }
     }
 }
@@ -84,8 +98,8 @@ pub enum UninstallNoteView {
     /// It goes to Quarantine and can be restored until it is removed for
     /// good; it is never removed automatically.
     GoesToQuarantine,
-    /// Its data in `~/Library` stays. After the next scan it appears in
-    /// Explore as data of an app that is not installed.
+    /// Its data in `~/Library` stays. After the next scan it appears on the
+    /// Storage page as data left by a removed app (ADR-0068, ADR-0069).
     LibraryDataStays,
 }
 
@@ -149,6 +163,9 @@ pub enum UninstallPreviewView {
         created_at: lumen_domain::Timestamp,
         /// The application.
         app: UninstallAppView,
+        /// Lumen's helper moves it, because another account owns it
+        /// (ADR-0063); the confirmation covers this.
+        by_helper: bool,
     },
     /// It cannot be uninstalled this way; nothing was stored.
     Refused {
@@ -195,6 +212,7 @@ impl From<&UninstallPreview> for UninstallPreviewView {
                 hash: ready.hash.to_string(),
                 created_at: ready.created_at,
                 app,
+                by_helper: preview.by_helper,
             },
             Err(why) => Self::Refused {
                 app,
@@ -353,9 +371,11 @@ mod tests {
                 hash: lumen_domain::PlanHash::from_bytes([0xab; 32]),
                 created_at: Timestamp::UNIX_EPOCH,
             }),
+            by_helper: true,
         };
         let json = serde_json::to_value(UninstallPreviewView::from(&ready)).unwrap_or_default();
         assert_eq!(json["kind"], "ready");
+        assert_eq!(json["by_helper"], true);
         assert_eq!(json["preview"], "0190f0d2-6c1e-7a3b-8c4d-5e6f708192a3");
         assert!(json["hash"].as_str().is_some_and(|h| h.starts_with("b3:")));
         assert_eq!(json["app"]["size_bytes"], u64::MAX.to_string());
@@ -370,6 +390,7 @@ mod tests {
         let refused = UninstallPreview {
             app: app(),
             ready: Err(vec![Ineligible::NotOwnedByUser, Ineligible::RunningUnknown]),
+            by_helper: false,
         };
         let json = serde_json::to_value(UninstallPreviewView::from(&refused)).unwrap_or_default();
         assert_eq!(json["kind"], "refused");

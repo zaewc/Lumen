@@ -575,10 +575,13 @@ impl Approved {
 /// Confirms running the knowledge base's `command` for `targets`.
 pub(crate) fn tool(
     command: &lumen_app::tools::ToolCommand,
+    program: &Path,
     targets: &[RawPath],
     prompt: &Prompt,
 ) -> Result<(), CommandError> {
-    let line = std::iter::once(command.program.as_str())
+    // The program that will really run, by absolute path.
+    let program = program.display().to_string();
+    let line = std::iter::once(program.as_str())
         .chain(command.args.iter().map(String::as_str))
         .collect::<Vec<_>>()
         .join(" ");
@@ -819,14 +822,15 @@ mod tests {
             args: vec!["store".into(), "prune".into()],
             removes_data: false,
         };
-        assert!(tool(&command, &[raw("/Users/a/Library/pnpm")], &record).is_err());
+        let program = Path::new("/opt/homebrew/bin/pnpm");
+        assert!(tool(&command, program, &[raw("/Users/a/Library/pnpm")], &record).is_err());
         let question = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
         assert_eq!(
             serde_json::to_value(question)?,
             serde_json::json!({
                 "kind": "tool",
                 "tool": "pnpm",
-                "command": "pnpm store prune",
+                "command": "/opt/homebrew/bin/pnpm store prune",
                 "targets": {
                     "items": [{
                         "path": "/Users/a/Library/pnpm",

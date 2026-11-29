@@ -323,16 +323,10 @@ export const zGroupKindView = z.enum([
   "app_cache",
   "app_data",
   "removed_app",
+  "logs",
+  "temporary",
   "other",
 ]);
-
-/**
- * The group an item is presented in, and what it belongs to when known.
- */
-export const zGroupView = z.object({
-  kind: zGroupKindView,
-  source: z.string().nullable(),
-});
 
 /**
  * Why an item is held.
@@ -616,6 +610,24 @@ export const zRemovalMechanismView = z.enum([
   "own_uninstaller",
   "none_recorded",
 ]);
+
+/**
+ * What Lumen recorded when it moved an app into Quarantine, shown with the
+ * data that app left (ADR-0068, design Q3). Display only.
+ */
+export const zRemovedAppView = z.object({
+  held: z.boolean(),
+  name: z.string().nullable(),
+});
+
+/**
+ * The group an item is presented in, and what it belongs to when known.
+ */
+export const zGroupView = z.object({
+  kind: zGroupKindView,
+  removed_app: zRemovedAppView.nullish(),
+  source: z.string().nullable(),
+});
 
 /**
  * How much a failed removal took.
@@ -920,6 +932,9 @@ export const zSoftwareRelationMethodView = z.enum([
   "cask_definition",
   "cask_default_app_folder",
   "receipt_file_list",
+  "dpkg_status",
+  "pacman_local_database",
+  "rpm_database",
   "other",
 ]);
 
@@ -1167,6 +1182,10 @@ export const zUninstallReasonView = z.enum([
   "running",
   "store_unknown",
   "no_store_on_volume",
+  "security_unknown",
+  "security_software",
+  "managed_unknown",
+  "managed",
 ]);
 
 /**
@@ -1175,6 +1194,7 @@ export const zUninstallReasonView = z.enum([
 export const zUninstallPreviewView = z.union([
   z.object({
     app: zUninstallAppView,
+    by_helper: z.boolean(),
     created_at: z.iso.datetime(),
     hash: z.string(),
     kind: z.enum(["ready"]),

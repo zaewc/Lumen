@@ -58,7 +58,6 @@ export const ja: Messages = {
       quarantine: "隔離中",
       atLeast: (size: string) => `${size}以上`,
       found: (n: string) => `${n}読み取り済み`,
-      openExplore: "「探索」を開く",
       showProgress: "進行状況を表示",
       cleaned: (n: number, size: string) => `${items(n)}（${size}）を隔離に移動しました。`,
       none: "まだスキャンしていません。ディスクをスキャンして、内容と判断の根拠を確認しましょう。",
@@ -82,7 +81,7 @@ export const ja: Messages = {
       ownCommand: "専用コマンド",
       xcodeManage: "ランタイムは Xcode › Settings › Components で管理します。",
       dockerManage:
-        "Docker が未使用とみなす量にはボリュームや停止したコンテナも含まれ、必要なデータがあるかもしれません。Docker の整理は「探索」で完全なコマンドを確認したあとにだけ実行し、ボリュームは残します。",
+        "Docker が未使用とみなす量にはボリュームや停止したコンテナも含まれ、必要なデータがあるかもしれません。Docker の整理は完全なコマンドを確認したあとにだけ実行し、ボリュームは残します。",
       sharedStoreNote:
         "プロジェクトはこのストアにリンクしています。専用コマンドは使用中のパッケージを残します。",
       cacheNote: "必要に応じて再ダウンロードされます。",
@@ -223,10 +222,13 @@ export const ja: Messages = {
     failed: "見つかった項目を判断できませんでした。ファイルは変更されていません。",
   },
   results: {
+    search: "名前・パス・アプリ ID を検索",
     apps: {
       part: "アプリ本体",
       proposed: (size: string) => `${size} 整理を提案`,
       notMeasured: "サイズ不明",
+      smallGroup: (n: number) => `小さなアプリとパッケージ ${n} 件`,
+      systemGroup: (n: number) => `システムアプリ ${n} 件`,
       checking: "移動できるか確認しています…",
       refused: "このアプリは今は移動できません。",
       moved: (n: number) => `${n} 個のアプリを隔離に移動しました。`,
@@ -234,9 +236,6 @@ export const ja: Messages = {
       copiesMoved: (n: number) => `${n} 個のコピーを隔離に移動しました。`,
       copiesNotMoved: (n: number) => `${n} 個のコピーは移動できませんでした。`,
       title: "アプリ",
-      seeAll: "インストール済みのアプリをすべて表示",
-      outside: (n: number) =>
-        `このスキャンで読み取っていない場所に、さらに ${count(n)} 個のアプリがあります。`,
     },
     map: {
       label: "確認済み項目のサイズ別マップ",
@@ -258,10 +257,13 @@ export const ja: Messages = {
       app_cache: "アプリのキャッシュ",
       removed_app: "削除したアプリが残したデータ",
       app_data: "アプリデータ",
+      logs: "ログファイル",
+      temporary: "一時ファイル",
       other: "その他",
     },
     removedNote:
       "アプリはもうありませんが、データは残っています。不要なことを確認してから移動してください。",
+    removedHeld: (app: string) => `${app} は隔離中です。復元すると、このデータを再び使います。`,
     commandNote:
       "これらは各ツールでのみ削除してください。項目を開いてコマンドを実行できます。元に戻せないため、実行前に削除内容を確認してください。",
     status: {
@@ -557,7 +559,7 @@ export const ja: Messages = {
     loadFailed: "隔離を読み込めませんでした。",
     empty: "隔離は空です",
     emptyHint: "整理した項目はここに保管されるため、考えが変わっても元に戻せます。",
-    goCleanUp: "「探索」を開く",
+    goCleanUp: "「ストレージ」を開く",
     interrupted: (n: number) =>
       `整理が途中で停止し、${n === 1 ? "この項目" : `この${count(n)}件の項目`}がどこにあるか確認できません。削除はしていません。${n === 1 ? "項目" : "項目"}の場所を確認してください：`,
     selection: {
@@ -640,21 +642,14 @@ export const ja: Messages = {
   apps: {
     order: { label: "並べ替え", name: "名前順", size: "サイズ順" },
     title: "アプリ",
-    desktopOnly: "インストール済みのアプリはデスクトップアプリで表示できます。",
     reading: "インストール済みのアプリを読み込んでいます…",
     readAgain: "もう一度読み込む",
     loadFailed: "インストール済みのアプリを読み込めませんでした。",
     search: "アプリを検索",
-    showAll: (n: number) => `依存関係と非表示の項目 ${n} 件も表示`,
-    none: "一致するアプリはありません。",
     protected: "システムの一部",
     protectedTip: "Lumen はこれを削除しません。",
     partial: (names: string) =>
       `一部の一覧は途中までしか読めなかったため、表示されていないアプリがある可能性があります: ${names}。`,
-    readOnly:
-      "この一覧はコンピュータから読み取り、外部には送りません。アプリは確認してから移動します。",
-    readOnlyAi:
-      "AIレビューがオンの間は、アプリの名前、発行元、バージョンをパスなしで送信します。アプリは確認してから移動します。",
     move: {
       action: "隔離へ移動…",
       title: (name: string) => `「${name}」を隔離へ移動しますか？`,
@@ -669,6 +664,10 @@ export const ja: Messages = {
       atLeast: (size: string) => `${size}以上`,
       expires: (date: string) => `このプレビューは作成から24時間後の${date}まで有効です。`,
       moved: (name: string) => `「${name}」を隔離へ移動しました。`,
+      byHelper:
+        "別のアカウントがインストールしたアプリなので、Lumenの管理者権限ヘルパーがもう一度確認してから、あなたの隔離に移動します。",
+      helperHint:
+        "別のアカウントがインストールしたアプリです。移動するには、設定で管理者権限ヘルパーをオンにしてください。",
       noSpace: "空き容量が増えるのは、隔離からアプリを完全に削除したときです。",
       changed: "アプリが変わりました。プレビューを閉じて確認し直してください。",
       failedMove: "アプリの移動を完了できませんでした。",
@@ -684,7 +683,7 @@ export const ja: Messages = {
         goes_to_quarantine:
           "完全に削除するまでは復元できます。Lumenが自動で削除することはありません。",
         library_data_stays:
-          "~/Libraryのアプリデータは残ります。新しくスキャンした後、探索で確認できます。",
+          "~/Libraryのアプリデータは残ります。新しくスキャンした後、ストレージで確認できます。",
       },
       locations: {
         source: "アプリは元の場所にあります。",
@@ -708,6 +707,11 @@ export const ja: Messages = {
         running: "アプリが起動中です。終了してから確認し直してください。",
         store_unknown: "このドライブの隔離用保存場所を確認できませんでした。",
         no_store_on_volume: "このドライブには隔離用の保存場所がありません。",
+        security_unknown: "セキュリティソフトウェアかどうかを確認できませんでした。",
+        security_software:
+          "セキュリティソフトウェアです。付属のアンインストーラで削除してください。",
+        managed_unknown: "組織がこのアプリを管理しているかどうかを確認できませんでした。",
+        managed: "組織がこのアプリを管理している可能性があるため、管理者に任せます。",
       },
     },
     facts: {
@@ -729,6 +733,22 @@ export const ja: Messages = {
       neededByUnknown: "何がこれを必要としているかを読み取れませんでした。",
       needs: (n: number) => `ほかの${count(n)}個のパッケージが必要です。`,
       background: (n: number) => `${count(n)}個のバックグラウンド項目が一緒に実行されます。`,
+    },
+    relations: {
+      needs: "必要としているもの",
+      neededBy: "これを必要としているもの",
+      atLeast: (n: number) => `少なくとも${count(n)}件`,
+      unread: "記録を読めなかったため、わかりません",
+      verified: "確認済み",
+      candidate: "複数の候補のひとつ",
+      records: {
+        homebrew: "Homebrew",
+        receipt: "インストール記録",
+        dpkg: "dpkg",
+        pacman: "pacman",
+        rpm: "RPM",
+        other: "その他の記録",
+      },
     },
     ai: {
       explaining: "AIレビューがアプリを説明しています…",
@@ -806,7 +826,8 @@ export const ja: Messages = {
         title: "管理者権限ヘルパー",
         intro:
           "ほかのアカウントがインストールしたアプリなど、管理者権限が必要な項目を整理するときに使います。整理のルールは変わらず、移動した項目は隔離フォルダから元に戻せます。",
-        notYet: "今は接続を確認するだけで、何も移動しません。",
+        scope:
+          "別のアカウントが /Applications にインストールしたアプリだけを、もう一度確認してから、依頼した人の隔離に移動します。オンにすると、このMacのすべてのアカウントが使えます。",
         off: "オフです。",
         waiting:
           "システム設定 › 一般 › ログイン項目で Lumen を許可してください。管理者パスワードが必要です。",
@@ -886,6 +907,7 @@ export const ja: Messages = {
       "protect.in-use": "維持：実行中のアプリが使用しています。",
       "protect.app-running":
         "維持：この項目のアプリが実行中です。アプリを終了してからもう一度スキャンすると整理できます。",
+      "protect.security-software": "維持：セキュリティソフトウェアの項目です。",
       "protect.in-use-partial":
         "維持：確認できるアプリは使用していませんが、すべてのアプリを確認できませんでした。",
       "protect.in-use-unknown": "維持：使用中かどうかを確認していません。",
@@ -918,6 +940,11 @@ export const ja: Messages = {
       "classify.app-cache": "整理候補：アプリのキャッシュであり、アプリが再作成できます。",
       "classify.app-state": "維持：アプリ固有のデータ、設定、書類が含まれているため、触れません。",
       "classify.orphan": "要確認：この項目に関連するアプリはアンインストール済みのようです。",
+      "classify.scratch": "要確認：ログフォルダまたは一時フォルダにあります。",
+      "classify.scratch-recent": "維持：最近変更されたため、まだ使われている可能性があります。",
+      "classify.scratch-age-unknown": "維持：最後に変更された時期を確認できませんでした。",
+      "classify.scratch-report":
+        "維持：必要になる可能性があるクラッシュレポートまたは診断レポートが含まれています。",
       "jev.demote": "要確認：AIレビューが慎重な判断を勧めました。",
     } satisfies { readonly [R in RuleId]: string },
   },

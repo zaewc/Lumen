@@ -41,7 +41,10 @@ consistent experience even if Explore is rebuilt (2026-11-18).
 
 **An owner** is something a person recognises: an installed app, a developer tool, a
 package manager, an app that was removed (ADR-0068), or, when nothing owns an item,
-its kind ("기타"). Owners come from data the host already sends:
+its kind: an item in the user's log or temporary folder (ADR-0070) under "로그 파일"
+or "임시 파일", anything else under "기타". A log or temporary item whose owning app
+is known is shown under that app, as review items always are, never preselected.
+Owners come from data the host already sends:
 
 - an item's `group.source` (a tool such as `Xcode`, or an app's bundle ID) and
   `group.kind`;
@@ -215,3 +218,17 @@ The Apps page stays until step 9, so no release loses a feature midway.
   accepted risk; the copy stays restorable in Quarantine.
 - **App part checkable (owner, 2026-11-18):** yes, never preselected, so the page has
   one way to move things.
+- **Package relations in details (agent, under the owner's delegation, 2026-11-27):**
+  what a package needs and what needs it (ADR-0064, roadmap 16.8) appear only in an
+  app's or package's details sheet ("앱 정보 보기"), never as list rows or counts, and
+  never change the selection. Two short sections, "필요로 하는 것" (What it needs)
+  and "이것을 필요로 하는 것" (What needs it); each entry is the package's recorded
+  name, the record it came from (Homebrew, 설치 기록, dpkg, pacman, RPM) and either
+  "확인됨" (verified) or "여러 후보 중 하나" (one of several candidates, for
+  alternatives and provided names). A need several packages could meet is shown once.
+  Records that were not read give one line, "기록을 읽지 못해서 알 수 없어요", never
+  "없음"; dependents that are a lower bound read "최소 N개" after the heading.
+  Where that section is shown, the "Lumen이 확인한 내용" list leaves out its own
+  line about what needs the package, so "읽지 못했어요" never sits beside listed
+  candidates; it keeps "필요로 하는 다른 패키지는 없어요" only when every record
+  was read and none needs it.

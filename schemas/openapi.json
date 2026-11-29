@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.14.0"
+    "version": "0.14.1"
   },
   "paths": {},
   "components": {
@@ -1350,6 +1350,8 @@
           "app_cache",
           "app_data",
           "removed_app",
+          "logs",
+          "temporary",
           "other"
         ]
       },
@@ -1364,6 +1366,17 @@
           "kind": {
             "$ref": "#/components/schemas/GroupKindView",
             "description": "The kind of group."
+          },
+          "removed_app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RemovedAppView",
+                "description": "For data left by an app Lumen itself removed (ADR-0062): what Lumen\nrecorded about that app. `null` otherwise. Optional on input for\ncompatibility with older hosts."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source": {
             "type": [
@@ -2353,6 +2366,27 @@
           "none_recorded"
         ]
       },
+      "RemovedAppView": {
+        "type": "object",
+        "description": "What Lumen recorded when it moved an app into Quarantine, shown with the\ndata that app left (ADR-0068, design Q3). Display only.",
+        "required": [
+          "name",
+          "held"
+        ],
+        "properties": {
+          "held": {
+            "type": "boolean",
+            "description": "The app is still held in Quarantine: restoring it would use this data\nagain."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's display name when it was moved, if it had one;\ndisplay-escaped."
+          }
+        }
+      },
       "RemovedView": {
         "type": "string",
         "description": "How much a failed removal took.",
@@ -3017,6 +3051,9 @@
           "cask_definition",
           "cask_default_app_folder",
           "receipt_file_list",
+          "dpkg_status",
+          "pacman_local_database",
+          "rpm_database",
           "other"
         ]
       },
@@ -3690,12 +3727,17 @@
               "hash",
               "created_at",
               "app",
+              "by_helper",
               "kind"
             ],
             "properties": {
               "app": {
                 "$ref": "#/components/schemas/UninstallAppView",
                 "description": "The application."
+              },
+              "by_helper": {
+                "type": "boolean",
+                "description": "Lumen's helper moves it, because another account owns it\n(ADR-0063); the confirmation covers this."
               },
               "created_at": {
                 "type": "string",
@@ -3810,7 +3852,11 @@
           "running_unknown",
           "running",
           "store_unknown",
-          "no_store_on_volume"
+          "no_store_on_volume",
+          "security_unknown",
+          "security_software",
+          "managed_unknown",
+          "managed"
         ]
       },
       "UninstallResultView": {

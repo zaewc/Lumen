@@ -621,9 +621,9 @@ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
 name = "cookie"
-version = "0.18.2"
+version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a373e3602691c3cdea496d2f0ee5935151e6168fe87739483c463db1b2f2f87"
+checksum = "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a"
 dependencies = [
  "time",
  "version_check",
@@ -791,7 +791,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.6",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1238,9 +1238,9 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -2370,7 +2370,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "lumen-api"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "lumen-app",
  "lumen-application",
@@ -2383,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-app"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "lumen-application",
  "lumen-devkb",
@@ -2408,7 +2408,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-application"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "lumen-domain",
@@ -2422,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-cli"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "lumen-app",
  "lumen-application",
@@ -2438,7 +2438,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-cluster"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "criterion",
  "thiserror 2.0.21",
@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-desktop"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "lumen-api",
  "lumen-app",
@@ -2468,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-devkb"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "jsonschema",
  "lumen-domain",
@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-domain"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "jsonschema",
@@ -2495,7 +2495,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-ffi"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "lumen-cluster",
  "thiserror 2.0.21",
@@ -2504,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-fs-exec"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "lumen-application",
  "lumen-domain",
@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-graph"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "lumen-domain",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-helper"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "libc",
  "lumen-application",
@@ -2543,7 +2543,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-jev"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "jsonschema",
  "lumen-application",
@@ -2558,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-jev-eval"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "lumen-app",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-platform-linux"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "lumen-application",
@@ -2587,7 +2587,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-platform-macos"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "block2",
@@ -2613,7 +2613,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-platform-windows"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "lumen-application",
@@ -2628,7 +2628,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-policy"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "criterion",
  "lumen-domain",
@@ -2640,7 +2640,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-scan"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "criterion",
  "lumen-application",
@@ -2653,7 +2653,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-store-sqlite"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "lumen-application",
  "lumen-domain",
@@ -2671,7 +2671,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-telemetry"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "lumen-testkit",
  "serde_json",
@@ -2683,7 +2683,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-testkit"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "lumen-application",
  "lumen-domain",
@@ -5497,9 +5497,9 @@ dependencies = [
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
@@ -6303,7 +6303,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "libc",
  "lumen-api",

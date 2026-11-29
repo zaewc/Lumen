@@ -55,7 +55,6 @@ export const zhCN: Messages = {
       quarantine: "隔离区中",
       atLeast: (size: string) => `至少 ${size}`,
       found: (n: string) => `已读取 ${n} 项`,
-      openExplore: "打开“探索”",
       showProgress: "显示进度",
       cleaned: (n: number, size: string) => `${items(n)}（${size}）已移至隔离区。`,
       none: "尚未扫描。扫描磁盘以探索其中的内容，并查看每项决策背后的证据。",
@@ -78,7 +77,7 @@ export const zhCN: Messages = {
       ownCommand: "专用命令",
       xcodeManage: "在 Xcode › Settings › Components 中管理运行时。",
       dockerManage:
-        "Docker 认为未使用的空间包括卷和已停止的容器，其中可能有你需要的数据。Docker 清理只会在“探索”中确认完整命令后运行，并保留卷。",
+        "Docker 认为未使用的空间包括卷和已停止的容器，其中可能有你需要的数据。Docker 清理只会在你确认完整命令后运行，并保留卷。",
       sharedStoreNote: "项目会链接到此存储。它的专用命令会保留仍在使用的包。",
       cacheNote: "需要时会重新下载。",
     },
@@ -218,10 +217,13 @@ export const zhCN: Messages = {
     failed: "Lumen 无法判断找到的内容。你的文件没有变化。",
   },
   results: {
+    search: "搜索名称、路径、应用 ID",
     apps: {
       part: "应用本身",
       proposed: (size: string) => `${size} 建议清理`,
       notMeasured: "大小未知",
+      smallGroup: (n: number) => `较小的应用和软件包 ${n} 个`,
+      systemGroup: (n: number) => `系统应用 ${n} 个`,
       checking: "正在检查能否移动…",
       refused: "此应用现在无法移动。",
       moved: (n: number) => `已将 ${n} 个应用移到隔离区。`,
@@ -229,8 +231,6 @@ export const zhCN: Messages = {
       copiesMoved: (n: number) => `已将 ${n} 个副本移到隔离区。`,
       copiesNotMoved: (n: number) => `${n} 个副本未能移动。`,
       title: "应用",
-      seeAll: "查看所有已安装的应用",
-      outside: (n: number) => `还有 ${count(n)} 个应用位于本次扫描未读取的位置。`,
     },
     map: {
       label: "已评估项目分布图，按大小排列",
@@ -252,9 +252,12 @@ export const zhCN: Messages = {
       app_cache: "应用缓存",
       removed_app: "已删除应用留下的数据",
       app_data: "应用数据",
+      logs: "日志文件",
+      temporary: "临时文件",
       other: "其他",
     },
     removedNote: "应用已经不在了，但数据还在。请确认不再需要后再移走。",
+    removedHeld: (app: string) => `${app} 在隔离区中。恢复它后，会再次使用这些数据。`,
     commandNote:
       "这些项目只能由对应工具移除。打开某项即可运行其命令；运行前请检查移除的内容，因为操作无法撤销。",
     status: {
@@ -535,7 +538,7 @@ export const zhCN: Messages = {
     loadFailed: "Lumen 无法加载隔离区。",
     empty: "隔离区为空",
     emptyHint: "清理的项目会暂存在这里，改变主意时可以恢复。",
-    goCleanUp: "打开“探索”",
+    goCleanUp: "打开“存储空间”",
     interrupted: (n: number) =>
       `清理操作中途停止，Lumen 无法确定 ${n === 1 ? "此项目" : `这 ${count(n)} 个项目`}的位置。Lumen 没有移除${n === 1 ? "它" : "它们"}。请检查${n === 1 ? "它原来" : "它们原来"}的位置：`,
     selection: {
@@ -618,19 +621,13 @@ export const zhCN: Messages = {
   apps: {
     order: { label: "排序", name: "按名称", size: "按大小" },
     title: "应用",
-    desktopOnly: "已安装的应用列表可在桌面应用中查看。",
     reading: "正在读取已安装的应用…",
     readAgain: "重新读取",
     loadFailed: "无法读取已安装的应用。",
     search: "搜索应用",
-    showAll: (n: number) => `同时显示 ${n} 个依赖项和隐藏项`,
-    none: "没有匹配的应用。",
     protected: "系统组件",
     protectedTip: "Lumen 绝不会删除此项。",
     partial: (names: string) => `部分列表未能完整读取，可能缺少一些应用：${names}。`,
-    readOnly: "此列表从你的电脑读取并保留在本机。只有确认后才会移动应用。",
-    readOnlyAi:
-      "启用 AI 审查时，会向其发送这些应用的名称、发布者和版本，不含路径。只有确认后才会移动应用。",
     move: {
       action: "移至隔离区…",
       title: (name: string) => `将“${name}”移至隔离区？`,
@@ -645,6 +642,9 @@ export const zhCN: Messages = {
       atLeast: (size: string) => `至少 ${size}`,
       expires: (date: string) => `此预览在创建 24 小时后的 ${date} 到期。`,
       moved: (name: string) => `已将“${name}”移至隔离区。`,
+      byHelper:
+        "此应用由其他账户安装，因此 Lumen 的管理员权限助手会再次检查后，将其移到你的隔离区。",
+      helperHint: "此应用由其他账户安装。要移动它，请在设置中开启管理员权限助手。",
       noSpace: "只有从隔离区永久删除应用后，才会释放空间。",
       changed: "应用已发生变化。请关闭预览并重新检查。",
       failedMove: "未能完成应用移动。",
@@ -657,7 +657,7 @@ export const zhCN: Messages = {
       recheck: "重新检查",
       notes: {
         goes_to_quarantine: "永久删除前可以恢复应用。Lumen 不会自动删除它。",
-        library_data_stays: "~/Library 中的应用数据会保留。重新扫描后，可以在探索中查看。",
+        library_data_stays: "~/Library 中的应用数据会保留。重新扫描后，可以在存储空间中查看。",
       },
       locations: {
         source: "应用仍在原来的位置。",
@@ -678,6 +678,10 @@ export const zhCN: Messages = {
         running: "应用正在运行。请退出后重新检查。",
         store_unknown: "无法确认此驱动器是否有隔离区存储位置。",
         no_store_on_volume: "此驱动器没有隔离区存储位置。",
+        security_unknown: "无法确认这是否为安全软件。",
+        security_software: "这是安全软件。请使用它自带的卸载程序移除。",
+        managed_unknown: "无法确认你的组织是否管理此应用。",
+        managed: "你的组织可能管理此应用，因此交由其管理员处理。",
       },
     },
     facts: {
@@ -699,6 +703,22 @@ export const zhCN: Messages = {
       neededByUnknown: "Lumen 无法读取哪些软件包需要它。",
       needs: (n: number) => `它需要 ${count(n)} 个其他软件包。`,
       background: (n: number) => `有 ${count(n)} 个后台项目随它运行。`,
+    },
+    relations: {
+      needs: "它需要的",
+      neededBy: "需要它的",
+      atLeast: (n: number) => `至少 ${count(n)} 个`,
+      unread: "无法读取记录，因此不清楚",
+      verified: "已确认",
+      candidate: "多个候选之一",
+      records: {
+        homebrew: "Homebrew",
+        receipt: "安装记录",
+        dpkg: "dpkg",
+        pacman: "pacman",
+        rpm: "RPM",
+        other: "其他记录",
+      },
     },
     ai: {
       explaining: "AI 检查正在说明这些应用…",
@@ -774,7 +794,8 @@ export const zhCN: Messages = {
         title: "管理员权限助手",
         intro:
           "用于清理需要管理员权限的项目，例如其他账户安装的应用。Lumen 的安全规则不变，移走的项目都可以从隔离区恢复。",
-        notYet: "目前它只检查连接，不会移动任何东西。",
+        scope:
+          "它只移动其他账户安装在 /Applications 中的应用，再次检查后移到发出请求者的隔离区。开启后，这台 Mac 上的所有账户都能使用它。",
         off: "已关闭。",
         waiting: "请在“系统设置 › 通用 › 登录项”中允许 Lumen。这需要管理员密码。",
         on: (version: string) => `已开启。助手有响应（版本 ${version}）。`,
@@ -845,6 +866,7 @@ export const zhCN: Messages = {
         "保留：此项目与云服务同步，在此处移除可能会导致它在所有位置都被删除。",
       "protect.in-use": "保留：正在运行的应用正在使用此项目。",
       "protect.app-running": "保留：此项目所属的应用正在运行。退出该应用后重新扫描即可清理。",
+      "protect.security-software": "保留：此项目属于安全软件。",
       "protect.in-use-partial": "保留：Lumen 可见的应用都未使用此项目，但 Lumen 无法检查所有应用。",
       "protect.in-use-unknown": "保留：Lumen 尚未检查是否有程序正在使用此项目。",
       "protect.not-observed": "保留：扫描尚未观察到此项目。",
@@ -875,6 +897,10 @@ export const zhCN: Messages = {
       "classify.app-cache": "建议处理：此项目是应用缓存，应用可以重新生成。",
       "classify.app-state": "保留：此项目包含应用自身的数据、设置或文档，因此 Lumen 不会触碰。",
       "classify.orphan": "需要检查：此项目所属的应用似乎已卸载。",
+      "classify.scratch": "需要检查：此项目位于日志或临时文件夹中。",
+      "classify.scratch-recent": "保留：此项目最近有更改，可能仍在使用。",
+      "classify.scratch-age-unknown": "保留：无法确定此项目上次更改的时间。",
+      "classify.scratch-report": "保留：此项目是或包含您可能需要的崩溃报告或诊断报告。",
       "jev.demote": "需要检查：AI 检查建议谨慎处理。",
     } satisfies { readonly [R in RuleId]: string },
   },

@@ -679,7 +679,14 @@ export type FreeWhenClosedView = {
 /**
  * The kind of group an item is presented in.
  */
-export type GroupKindView = "developer" | "app_cache" | "app_data" | "removed_app" | "other";
+export type GroupKindView =
+  | "developer"
+  | "app_cache"
+  | "app_data"
+  | "removed_app"
+  | "logs"
+  | "temporary"
+  | "other";
 
 /**
  * The group an item is presented in, and what it belongs to when known.
@@ -689,6 +696,7 @@ export type GroupView = {
    * The kind of group.
    */
   kind: GroupKindView;
+  removed_app?: RemovedAppView | null;
   /**
    * The developer tool (e.g. `Xcode`) or the owning application's
    * identifier, as untrusted display text; `null` when unknown.
@@ -1201,6 +1209,23 @@ export type RemovalMechanismView =
   | "none_recorded";
 
 /**
+ * What Lumen recorded when it moved an app into Quarantine, shown with the
+ * data that app left (ADR-0068, design Q3). Display only.
+ */
+export type RemovedAppView = {
+  /**
+   * The app is still held in Quarantine: restoring it would use this data
+   * again.
+   */
+  held: boolean;
+  /**
+   * The app's display name when it was moved, if it had one;
+   * display-escaped.
+   */
+  name: string | null;
+};
+
+/**
  * How much a failed removal took.
  */
 export type RemovedView = "nothing" | "partly" | "item";
@@ -1620,6 +1645,9 @@ export type SoftwareRelationMethodView =
   | "cask_definition"
   | "cask_default_app_folder"
   | "receipt_file_list"
+  | "dpkg_status"
+  | "pacman_local_database"
+  | "rpm_database"
   | "other";
 
 /**
@@ -2013,6 +2041,11 @@ export type UninstallPreviewView =
        */
       app: UninstallAppView;
       /**
+       * Lumen's helper moves it, because another account owns it
+       * (ADR-0063); the confirmation covers this.
+       */
+      by_helper: boolean;
+      /**
        * When it was made; it expires 24 hours later.
        */
       created_at: string;
@@ -2064,7 +2097,11 @@ export type UninstallReasonView =
   | "running_unknown"
   | "running"
   | "store_unknown"
-  | "no_store_on_volume";
+  | "no_store_on_volume"
+  | "security_unknown"
+  | "security_software"
+  | "managed_unknown"
+  | "managed";
 
 /**
  * What became of the application.

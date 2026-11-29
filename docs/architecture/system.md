@@ -196,7 +196,13 @@ CleanupCandidate
   decisions it relies on, and expected identities. Each item records who chose it
   (`Chooser::Policy` for a proposed item, `Chooser::Person` for a review item the
   person chose), and the hash (`lumen.plan/2`) covers that
-  ([ADR-0051](../decisions/0051-quarantine-review-items-the-user-chooses.md)).
+  ([ADR-0051](../decisions/0051-quarantine-review-items-the-user-chooses.md)). A log or
+  temporary item also binds the newest change shown for it (`scratch_change`,
+  [ADR-0070](../decisions/0070-review-old-user-logs-and-temporary-files.md)); other
+  items omit the field, preserving existing plan bytes and hashes. Just before such an
+  item moves, its subtree is listed again and its newest change read again; the item
+  stays where it is when that change is later than the bound, cannot be read
+  completely, or the plan has no bound.
 
 ### 6.4 State machines
 
@@ -278,6 +284,13 @@ orphaned application data, whose owner every inventory says is gone, is reviewed
 (`classify.orphan`). Items with a tool's own cleanup command stay `REVIEW`, and the
 interface lists them on their own, with the command (ADR-0035).
 
+An item directly inside the user's log folder (macOS `~/Library/Logs`) or temporary
+folder (Windows) is `REVIEW` (`classify.scratch`), never proposed
+([ADR-0070](../decisions/0070-review-old-user-logs-and-temporary-files.md)). Age only
+keeps: it is `KEEP` when it changed within 7 days (temporary) or 30 days (logs)
+(`classify.scratch-recent`), when its age is unknown (`classify.scratch-age-unknown`),
+or when it is or holds a crash or diagnostic report (`classify.scratch-report`).
+
 A known artifact inside an application's state is decided on its own
 ([ADR-0040](../decisions/0040-decide-known-artifacts-inside-app-state-on-their-own.md)):
 a knowledge-base match nested in a candidate identified only as app state (such as an
@@ -292,6 +305,16 @@ out, fully listed, and never inside, around or equal to another candidate
 `LargeUnrecognised`, is one no rule reads, so the policy decides them as any
 unrecognised item: `default.review`, or `KEEP` when a protection fires. They are never
 proposed for quarantine.
+
+Security software stays list-only
+([ADR-0060](../decisions/0060-list-software-and-remove-it-only-through-its-own-mechanism.md)
+rule 4): an item with an `OwningSecuritySoftware` fact, a positive platform
+observation that its owner is security software (never a name or an AI answer), is
+kept as a hard protection (`protect.security-software`). On macOS, an item gets it
+when it already carries an installed app's `OwningApplication` and one of that app's
+bundles has the Endpoint Security entitlement in its signature, read with `codesign`
+(`lumen_application::security_owners`); an unreadable signature adds nothing. Windows
+has no producer yet.
 
 Application usage counts only towards caution
 ([ADR-0059](../decisions/0059-use-application-usage-as-cautious-evidence.md)):

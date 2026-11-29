@@ -53,7 +53,6 @@ export const fr: Messages = {
       quarantine: "En quarantaine",
       atLeast: (size) => `au moins ${size}`,
       found: (n) => `${n} lus`,
-      openExplore: "Ouvrir Explorer",
       showProgress: "Afficher la progression",
       cleaned: (n, size) => `${items(n)} (${size}) déplacés en quarantaine.`,
       none: "Aucune analyse pour le moment. Analysez votre disque pour explorer son contenu et les éléments qui justifient chaque décision.",
@@ -77,7 +76,7 @@ export const fr: Messages = {
       ownCommand: "Commande dédiée",
       xcodeManage: "Gérez les environnements d'exécution dans Xcode › Réglages › Composants.",
       dockerManage:
-        "Le décompte des éléments inutilisés de Docker inclut les volumes et les conteneurs arrêtés, qui peuvent contenir des données utiles. Son nettoyage ne se lance que depuis Explorer, après confirmation de la commande complète, et conserve les volumes.",
+        "Le décompte des éléments inutilisés de Docker inclut les volumes et les conteneurs arrêtés, qui peuvent contenir des données utiles. Son nettoyage ne se lance qu'après confirmation de la commande complète, et conserve les volumes.",
       sharedStoreNote:
         "Les projets sont liés à ce stockage. Sa commande dédiée conserve les éléments encore utilisés.",
       cacheNote: "Téléchargé à nouveau si nécessaire.",
@@ -232,10 +231,13 @@ export const fr: Messages = {
   },
   results: {
     ...en.results,
+    search: "Chercher noms, chemins, ID d’app",
     apps: {
       part: "L’app elle-même",
       proposed: (size: string) => `${size} proposé`,
       notMeasured: "Taille inconnue",
+      smallGroup: (n: number) => `${n} petites apps et paquets`,
+      systemGroup: (n: number) => `${n} apps du système`,
       checking: "Vérification du déplacement…",
       refused: "Cette app ne peut pas être déplacée pour le moment.",
       moved: (n: number) => `${n} app(s) déplacée(s) en Quarantaine.`,
@@ -243,9 +245,6 @@ export const fr: Messages = {
       copiesMoved: (n: number) => `${n} copie(s) déplacée(s) en Quarantaine.`,
       copiesNotMoved: (n: number) => `${n} copie(s) non déplacée(s).`,
       title: "Apps",
-      seeAll: "Voir toutes les apps installées",
-      outside: (n) =>
-        `${count(n)} ${n > 1 ? "autres apps se trouvent" : "autre app se trouve"} dans des emplacements que cette analyse n'a pas lus.`,
     },
     map: {
       label: "Carte des éléments évalués, par taille",
@@ -266,10 +265,14 @@ export const fr: Messages = {
       app_cache: "Caches d'applications",
       removed_app: "Données d'applications supprimées",
       app_data: "Données d'applications",
+      logs: "Fichiers journaux",
+      temporary: "Fichiers temporaires",
       other: "Autre",
     },
     removedNote:
       "Les applications ne sont plus là, mais leurs données restent. Vérifiez que vous n'en avez plus besoin avant de les déplacer.",
+    removedHeld: (app: string) =>
+      `${app} est en quarantaine. Si vous la restaurez, elle utilisera de nouveau ces données.`,
     commandNote:
       "Seul l'outil concerné devrait supprimer ces éléments. Ouvrez-le pour exécuter sa commande et vérifiez d'abord ce qu'elle supprime : cette action est irréversible.",
     status: {
@@ -559,7 +562,7 @@ export const fr: Messages = {
     empty: "La quarantaine est vide",
     emptyHint:
       "Les éléments nettoyés restent ici pour que vous puissiez les restaurer en cas de changement d'avis.",
-    goCleanUp: "Ouvrir Explorer",
+    goCleanUp: "Ouvrir Stockage",
     interrupted: (n) =>
       `Un nettoyage s'est interrompu et Lumen ne peut pas déterminer où se trouve${n === 1 ? " cet élément" : `nt ces ${count(n)} éléments`}. Lumen ne les a pas supprimés. Vérifiez leur emplacement :`,
     selection: {
@@ -646,21 +649,14 @@ export const fr: Messages = {
   apps: {
     order: { label: "Ordre", name: "Par nom", size: "Par taille" },
     title: "Apps",
-    desktopOnly: "Lumen affiche les apps installées dans l'app de bureau.",
     reading: "Lecture des apps installées…",
     readAgain: "Relire",
     loadFailed: "Lumen n'a pas pu lire les apps installées.",
     search: "Rechercher des apps",
-    showAll: (n: number) => `Afficher les dépendances et éléments masqués (${n})`,
-    none: "Aucune app ne correspond.",
     protected: "Fait partie du système",
     protectedTip: "Lumen ne supprime jamais ceci.",
     partial: (names: string) =>
       `Certaines listes n'ont été lues qu'en partie, des apps peuvent donc manquer : ${names}.`,
-    readOnly:
-      "Cette liste est lue sur votre ordinateur et y reste. Une app est déplacée uniquement après votre confirmation.",
-    readOnlyAi:
-      "Tant que l’analyse par IA est activée, le nom, l’éditeur et la version de ces apps lui sont envoyés, sans chemin. Une app est déplacée uniquement après votre confirmation.",
     move: {
       action: "Déplacer en quarantaine…",
       title: (name: string) => `Déplacer « ${name} » en quarantaine ?`,
@@ -676,6 +672,10 @@ export const fr: Messages = {
       atLeast: (size: string) => `Au moins ${size}`,
       expires: (date: string) => `Cet aperçu expire le ${date}, 24 heures après sa création.`,
       moved: (name: string) => `« ${name} » a été déplacée en quarantaine.`,
+      byHelper:
+        "Un autre compte a installé cette app : l’assistant administrateur de Lumen la vérifie à nouveau, puis la déplace dans votre quarantaine.",
+      helperHint:
+        "Un autre compte a installé cette app. Pour la déplacer, activez l’assistant administrateur dans les réglages.",
       noSpace: "L’espace se libère quand vous supprimez définitivement l’app de la quarantaine.",
       changed: "L’app a changé. Fermez cet aperçu et vérifiez-la à nouveau.",
       failedMove: "Lumen n’a pas pu terminer le déplacement de l’app.",
@@ -694,7 +694,7 @@ export const fr: Messages = {
         goes_to_quarantine:
           "Vous pouvez la restaurer avant de la supprimer définitivement. Lumen ne la supprime jamais automatiquement.",
         library_data_stays:
-          "Ses données dans ~/Library restent en place. Après une nouvelle analyse, vous pouvez les examiner dans Explorer.",
+          "Ses données dans ~/Library restent en place. Après une nouvelle analyse, vous pouvez les examiner dans Stockage.",
       },
       locations: {
         source: "L’app est toujours à son emplacement d’origine.",
@@ -718,6 +718,12 @@ export const fr: Messages = {
         running: "Cette app est en cours d’exécution. Quittez-la et vérifiez à nouveau.",
         store_unknown: "Lumen n’a pas pu vérifier si ce disque dispose d’un espace de quarantaine.",
         no_store_on_volume: "Ce disque n’a pas d’espace de quarantaine.",
+        security_unknown: "Lumen n’a pas pu vérifier s’il s’agit d’un logiciel de sécurité.",
+        security_software:
+          "C’est un logiciel de sécurité. Supprimez-le avec son propre programme de désinstallation.",
+        managed_unknown: "Lumen n’a pas pu vérifier si votre organisation gère cette app.",
+        managed:
+          "Votre organisation peut gérer cette app ; Lumen la laisse donc à son administrateur.",
       },
     },
     facts: {
@@ -741,6 +747,22 @@ export const fr: Messages = {
         `Elle a besoin de ${count(n)} ${n > 1 ? "autres paquets" : "autre paquet"}.`,
       background: (n: number) =>
         `${count(n)} ${n > 1 ? "éléments d’arrière-plan s’exécutent" : "élément d’arrière-plan s’exécute"} avec elle.`,
+    },
+    relations: {
+      needs: "Ce dont il a besoin",
+      neededBy: "Ce qui en a besoin",
+      atLeast: (n: number) => `au moins ${count(n)}`,
+      unread: "Lumen n'a pas pu lire les enregistrements, donc on ne sait pas.",
+      verified: "vérifié",
+      candidate: "un candidat parmi plusieurs",
+      records: {
+        homebrew: "Homebrew",
+        receipt: "reçu d'installation",
+        dpkg: "dpkg",
+        pacman: "pacman",
+        rpm: "RPM",
+        other: "un autre enregistrement",
+      },
     },
     ai: {
       explaining: "L'analyse par IA décrit les apps…",
@@ -821,7 +843,8 @@ export const fr: Messages = {
         title: "Assistant administrateur",
         intro:
           "Sert à nettoyer ce qui demande les droits d’administrateur, comme les apps installées par un autre compte. Les règles de sécurité de Lumen restent les mêmes, et tout ce qui est déplacé peut être restauré depuis la Quarantaine.",
-        notYet: "Pour l’instant, il vérifie seulement la connexion ; il ne déplace rien.",
+        scope:
+          "Il ne déplace que les apps qu’un autre compte a installées dans /Applications, après les avoir vérifiées à nouveau, dans la quarantaine de la personne qui l’a demandé. Une fois activé, tous les comptes de ce Mac peuvent l’utiliser.",
         off: "Désactivé.",
         waiting:
           "Autorisez Lumen dans Réglages Système › Général › Ouverture. Un mot de passe administrateur est demandé.",
@@ -902,6 +925,7 @@ export const fr: Messages = {
       "protect.in-use": "Conservé : une application en cours d'exécution l'utilise.",
       "protect.app-running":
         "Conservé : l'application à laquelle il appartient est en cours d'exécution. Quittez-la, puis relancez l'analyse pour le nettoyer.",
+      "protect.security-software": "Conservé : il appartient à un logiciel de sécurité.",
       "protect.in-use-partial":
         "Conservé : aucune application visible par Lumen ne l'utilise, mais Lumen n'a pas pu vérifier toutes les applications.",
       "protect.in-use-unknown": "Conservé : Lumen n'a pas vérifié si un élément l'utilise.",
@@ -942,6 +966,13 @@ export const fr: Messages = {
       "classify.app-state":
         "Conservé : il contient des données, réglages ou documents de l'application ; Lumen n'y touche pas.",
       "classify.orphan": "À examiner : l'application à laquelle il appartient semble désinstallée.",
+      "classify.scratch":
+        "À examiner : il se trouve dans votre dossier de journaux ou de fichiers temporaires.",
+      "classify.scratch-recent": "Conservé : il a changé récemment, il peut donc encore servir.",
+      "classify.scratch-age-unknown":
+        "Conservé : Lumen n'a pas pu déterminer quand il a changé pour la dernière fois.",
+      "classify.scratch-report":
+        "Conservé : c'est ou il contient un rapport de plantage ou de diagnostic dont vous pourriez avoir besoin.",
       "jev.demote": "À examiner : l'analyse par IA recommande la prudence.",
     },
   },

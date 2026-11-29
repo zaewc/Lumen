@@ -6,8 +6,9 @@
 //! caller's root-owned store when it was quarantined), never on a path or an
 //! executor record from the request:
 //!
-//! 1. The request must name the helper's own [`PROTOCOL`], and the caller
-//!    (from the connection) must be an administrator.
+//! 1. The request must name the helper's own [`PROTOCOL`]. The caller is
+//!    any account but root, from the connection (ADR-0063 as amended
+//!    2026-11-16).
 //! 2. The record must be in the caller's store, readable, of this helper's
 //!    form, for this caller and this operation. Otherwise the helper holds
 //!    nothing for them under that operation, and does nothing.
@@ -19,7 +20,11 @@
 //!      reconciled by `locate`;
 //!    - `finalize` removes it for good, only if it is in the store and every
 //!      process is asked and none uses it (with full rights only `No`
-//!      passes), after the executor checks the whole held tree.
+//!      passes), after the executor checks the whole held tree;
+//!    - `forget` (protocol 4) removes the record once the item is back at its
+//!      source, after Lumen has journaled the restore (owner decision
+//!      2026-11-16: the record stays after a restore, and is cleaned up
+//!      later). An item in the store, or one not found, keeps its record.
 
 use lumen_domain::OperationId;
 use serde::{Deserialize, Serialize};
@@ -144,11 +149,6 @@ fn admitted(
             reason: HelperRefusal::OtherProtocol,
         });
     }
-    if host.administrator(caller) != Some(true) {
-        return Err(HelperResponse::Refused {
-            reason: HelperRefusal::NotAdministrator,
-        });
-    }
     record(host, caller, request.operation)
         .and_then(|record| serde_json::to_vec(&record.prepared).ok())
         .map(PreparedItem)
@@ -214,6 +214,22 @@ pub(super) fn finalize(
     }
 }
 
+/// Answers `forget` from `caller`.
+pub(super) fn forget(caller: u32, request: &HeldRequest, host: &dyn HelperHost) -> HelperResponse {
+    let item = match admitted(caller, request, host) {
+        Ok(item) => item,
+        Err(response) => return response,
+    };
+    if host.locate(caller, &item, request.operation) != Located::AtSource {
+        return HelperResponse::NotForgotten;
+    }
+    if host.forget(caller, &item, request.operation) {
+        HelperResponse::Forgotten
+    } else {
+        HelperResponse::NotForgotten
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use lumen_domain::{EvidenceHash, ItemLocation, Timestamp};
@@ -269,11 +285,52 @@ mod tests {
         })
     }
 
-    const VERBS: [fn(HeldRequest) -> HelperRequest; 3] = [
+    const VERBS: [fn(HeldRequest) -> HelperRequest; 4] = [
         HelperRequest::Locate,
         HelperRequest::Restore,
         HelperRequest::Finalize,
+        HelperRequest::Forget,
     ];
+
+    #[test]
+    fn only_the_record_of_an_item_back_at_its_source_is_forgotten() {
+        let host = Host {
+            located: Located::AtSource,
+            ..holding()
+        };
+        assert_eq!(
+            ask(&host, HelperRequest::Forget),
+            Some(HelperResponse::Forgotten)
+        );
+        assert!(host.calls().contains(&Call::Forget(CALLER, operation())));
+        for located in [Located::InStore, Located::Unknown] {
+            let host = Host {
+                located,
+                ..holding()
+            };
+            assert_eq!(
+                ask(&host, HelperRequest::Forget),
+                Some(HelperResponse::NotForgotten),
+                "{located:?}"
+            );
+            assert!(
+                !host
+                    .calls()
+                    .iter()
+                    .any(|call| matches!(call, Call::Forget(..))),
+                "{located:?}"
+            );
+        }
+        let failed = Host {
+            located: Located::AtSource,
+            forgotten: false,
+            ..holding()
+        };
+        assert_eq!(
+            ask(&failed, HelperRequest::Forget),
+            Some(HelperResponse::NotForgotten)
+        );
+    }
 
     #[test]
     fn each_verb_acts_on_the_helpers_own_record() {
@@ -330,19 +387,8 @@ mod tests {
     }
 
     #[test]
-    fn another_protocol_or_a_non_administrator_is_refused_before_reading() {
+    fn another_protocol_or_a_root_caller_is_refused_before_reading() {
         for verb in VERBS {
-            let host = Host {
-                admin: Some(false),
-                ..holding()
-            };
-            assert_eq!(
-                ask(&host, verb),
-                Some(HelperResponse::Refused {
-                    reason: HelperRefusal::NotAdministrator
-                })
-            );
-            assert_eq!(host.calls(), [Call::Administrator(CALLER)]);
             let host = holding();
             let body = encode(&verb(HeldRequest {
                 protocol: PROTOCOL - 1,

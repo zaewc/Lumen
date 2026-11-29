@@ -2,17 +2,18 @@
 //!
 //! In order, each step refusing before anything moves:
 //!
-//! 1. The request must name the helper's own [`PROTOCOL`], and the caller
-//!    (from the connection) must be an administrator.
+//! 1. The request must name the helper's own [`PROTOCOL`]. The caller, from
+//!    the connection, is any account but root (ADR-0063, amended 2026-11-16):
+//!    the item goes into that account's own store.
 //! 2. The helper gathers fresh evidence about the item at the requested path
 //!    and decides again itself ([`decide`]).
 //! 3. The executor records the item by handle from `/Applications`, and the
 //!    item it recorded must have the confirmed identity.
 //! 4. Every process is asked whether it uses the item; only `No` passes.
-//! 5. The executor moves it, without replacing anything, into the caller's
-//!    store (`/Library/Application Support/Lumen/Quarantine/<uid>/`, owned by
-//!    root, mode 0700), verifies it there and writes the helper's
-//!    [`HeldRecord`] next to it.
+//! 5. In the caller's store (`/Library/Application Support/Lumen/Quarantine/<uid>/`,
+//!    owned by root, mode 0700), the executor durably writes the helper's
+//!    [`HeldRecord`] before moving the item without replacing anything and
+//!    verifying it there. If the record cannot be written, nothing moves.
 //!
 //! Lumen journals the operation before it asks and records the outcome after
 //! (ADR-0015); the record is the helper's own account of what it holds, so
@@ -37,9 +38,6 @@ pub const HELD_SCHEMA: u32 = 1;
 /// What the helper reads and does on the computer, with full rights. The
 /// daemon implements it as root; tests implement it in memory.
 pub trait HelperHost {
-    /// Whether the account `uid` is an administrator; `None` if unknown.
-    fn administrator(&self, uid: u32) -> Option<bool>;
-
     /// Fresh evidence about the item at `path`, for the account `caller`.
     fn observe(&self, caller: u32, path: &RawPath) -> HelperEvidence;
 
@@ -58,8 +56,8 @@ pub trait HelperHost {
     /// Whether any process uses the item at `path` with `identity`.
     fn in_use(&self, path: &RawPath, identity: &FileIdentity) -> InUse;
 
-    /// Moves the recorded item into `caller`'s store as `operation`, without
-    /// replacing anything, verifies it there and writes `record` next to it.
+    /// Durably writes `record` in `caller`'s store before moving the recorded
+    /// item there as `operation`, without replacing anything, and verifying it.
     ///
     /// # Errors
     ///
@@ -118,6 +116,14 @@ pub trait HelperHost {
     ) -> Option<(RawPath, FileIdentity)> {
         let _ = (caller, item, operation);
         None
+    }
+
+    /// Removes the record of `operation` once its item is back at its
+    /// source, only while nothing in the store has the item's name; whether
+    /// no record remains. A host that holds nothing keeps the default.
+    fn forget(&self, caller: u32, item: &PreparedItem, operation: OperationId) -> bool {
+        let _ = (caller, item, operation);
+        false
     }
 
     /// Removes the held item for good, after checking its whole tree, then
@@ -201,9 +207,6 @@ pub(super) fn quarantine(
     if request.protocol != PROTOCOL {
         return refused(HelperRefusal::OtherProtocol);
     }
-    if host.administrator(caller) != Some(true) {
-        return refused(HelperRefusal::NotAdministrator);
-    }
     let evidence = host.observe(caller, &request.path);
     if let Err(reasons) = decide(caller, &request.path, &request.identity, &evidence) {
         return HelperResponse::Ineligible { reasons };
@@ -284,7 +287,6 @@ pub(crate) mod fake {
     /// What the host is asked to do, in order.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(crate) enum Call {
-        Administrator(u32),
         Observe(u32, RawPath),
         Prepare(RawPath, Vec<Vec<u8>>),
         InUse,
@@ -294,10 +296,10 @@ pub(crate) mod fake {
         Restore(u32, Vec<u8>, OperationId),
         Held(u32, OperationId),
         Finalize(u32, Vec<u8>, OperationId),
+        Forget(u32, OperationId),
     }
 
     pub(crate) struct Host {
-        pub(crate) admin: Option<bool>,
         pub(crate) evidence: HelperEvidence,
         pub(crate) prepared: Result<(PreparedItem, FileIdentity), ExecutionFailure>,
         pub(crate) in_use: InUse,
@@ -307,14 +309,14 @@ pub(crate) mod fake {
         pub(crate) restored: Result<RestoredItem, RestoreFailure>,
         pub(crate) held: Option<(RawPath, FileIdentity)>,
         pub(crate) finalized: Result<(), Removal>,
+        pub(crate) forgotten: bool,
         pub(crate) calls: Mutex<Vec<Call>>,
     }
 
     impl Host {
-        /// An administrator asking about a quiet root-owned app.
+        /// An account asking about a quiet root-owned app.
         pub(crate) fn eligible() -> Self {
             Self {
-                admin: Some(true),
                 evidence: HelperEvidence {
                     bundle: BundleEvidence {
                         path: raw(APP),
@@ -325,6 +327,8 @@ pub(crate) mod fake {
                         helpers: HelperFolder::ALL.map(|f| (f, Some(false))).into(),
                         running: Some(false),
                         store_on_volume: Some(true),
+                        security_software: Some(false),
+                        managed: Some(false),
                     },
                     identity: Some(identity(7)),
                     owner: Some(0),
@@ -341,6 +345,7 @@ pub(crate) mod fake {
                 }),
                 held: Some((raw("/Library/held"), identity(7))),
                 finalized: Ok(()),
+                forgotten: true,
                 calls: Mutex::new(Vec::new()),
             }
         }
@@ -361,11 +366,6 @@ pub(crate) mod fake {
     }
 
     impl HelperHost for Host {
-        fn administrator(&self, uid: u32) -> Option<bool> {
-            self.call(Call::Administrator(uid));
-            self.admin
-        }
-
         fn observe(&self, caller: u32, path: &RawPath) -> HelperEvidence {
             self.call(Call::Observe(caller, path.clone()));
             self.evidence.clone()
@@ -439,6 +439,11 @@ pub(crate) mod fake {
             self.call(Call::Finalize(caller, item.0.clone(), operation));
             self.finalized
         }
+
+        fn forget(&self, caller: u32, _item: &PreparedItem, operation: OperationId) -> bool {
+            self.call(Call::Forget(caller, operation));
+            self.forgotten
+        }
     }
 }
 
@@ -486,17 +491,16 @@ mod tests {
             })
         );
         let calls = host.calls();
-        assert_eq!(calls[0], Call::Administrator(CALLER));
-        assert_eq!(calls[1], Call::Observe(CALLER, raw(APP)));
+        assert_eq!(calls[0], Call::Observe(CALLER, raw(APP)));
         assert_eq!(
-            calls[2],
+            calls[1],
             Call::Prepare(raw("/Applications"), vec![b"Word.app".to_vec()])
         );
-        assert_eq!(calls[3], Call::InUse);
-        let Some(Call::Quarantine(caller, op, record)) = calls.get(4) else {
+        assert_eq!(calls[2], Call::InUse);
+        let Some(Call::Quarantine(caller, op, record)) = calls.get(3) else {
             unreachable!("moved last: {calls:?}")
         };
-        assert_eq!((*caller, *op, calls.len()), (CALLER, operation(), 5));
+        assert_eq!((*caller, *op, calls.len()), (CALLER, operation(), 4));
         let record: HeldRecord =
             serde_json::from_slice(record).unwrap_or_else(|e| unreachable!("{e}"));
         assert_eq!(record.schema, HELD_SCHEMA);
@@ -508,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn another_protocol_or_a_non_administrator_is_refused_before_looking() {
+    fn another_protocol_is_refused_before_looking() {
         let host = Host::eligible();
         let mut old = request();
         old.protocol = 1;
@@ -519,18 +523,25 @@ mod tests {
             })
         );
         assert_eq!(host.calls(), []);
-        for admin in [Some(false), None] {
-            let host = Host {
-                admin,
-                ..Host::eligible()
-            };
+    }
+
+    #[test]
+    fn any_account_but_root_may_ask() {
+        // A standard account moves an app another account owns into its own
+        // store (ADR-0063, amended 2026-11-16).
+        for caller in [CALLER, 502, 1_000_000] {
+            let host = Host::eligible();
             assert_eq!(
-                ask(&host, &request(), CALLER),
-                Some(HelperResponse::Refused {
-                    reason: HelperRefusal::NotAdministrator
+                ask(&host, &request(), caller),
+                Some(HelperResponse::Quarantined {
+                    operation: operation()
                 })
             );
-            assert_eq!(host.calls(), [Call::Administrator(CALLER)]);
+            assert!(
+                host.calls()
+                    .iter()
+                    .any(|call| matches!(call, Call::Quarantine(c, ..) if *c == caller))
+            );
         }
     }
 
@@ -557,7 +568,7 @@ mod tests {
                 reasons: vec![Reason::OwnedByCaller, Reason::Gate(Ineligible::Running)]
             })
         );
-        assert_eq!(host.calls().len(), 2);
+        assert_eq!(host.calls().len(), 1);
     }
 
     #[test]
@@ -577,7 +588,7 @@ mod tests {
                 matches!(answer, Some(HelperResponse::Ineligible { .. })),
                 "{path}: {answer:?}"
             );
-            assert_eq!(host.calls().len(), 2, "{path}");
+            assert_eq!(host.calls().len(), 1, "{path}");
         }
     }
 

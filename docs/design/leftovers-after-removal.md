@@ -2,6 +2,11 @@
 
 - Status: **Accepted** (owner, 2026-11-16): every recommended answer below, Q1–Q6.
   Q1–Q2 are recorded as [ADR-0068](../decisions/0068-recognise-a-removed-apps-data-only-with-corroboration.md).
+  Built: plan steps 1–2 (#930, #931), step 3 as one owner on 저장 공간 (#931, #950;
+  Explore became 저장 공간 in [ADR-0069](../decisions/0069-show-storage-in-one-place-grouped-by-owner.md)),
+  Q3's corroboration by Lumen's uninstall records (#972), and Q3's name and "in
+  Quarantine" line with Q5's per-app grouping (#979 and the next PR): one "지운 앱이
+  남긴 데이터" owner with each app under it. Q2 is built too (#993), its `Caches` part by the owner's decision of 2026-11-27.
 - Roadmap: [Phase 16, item 16.9](../architecture/roadmap.md#phase-16-installed-software-after-0100),
   issue #810 (part of #804)
 - Builds on: [ADR-0008](../decisions/0008-capability-model-and-coverage.md),
@@ -122,6 +127,23 @@ on the measured Mac.
   `classify.app-state`, which is more cautious than today)? Decided: yes, as a
   separate PR.
 
+*As built:* names that extend an installed app's ID (`<app id>.<more>`, the app's ID
+having three or more labels) link to the most specific such app with their own
+source, `macos.support-location.bundle-id-extension`. Containers, support files
+and preferences are then kept (`classify.app-state`); web data and saved state are
+decided by the default rules, as for the app's own (#993). A name that only adds a
+location's file suffix (`<app id>.plist` in `Caches`) is a misplaced file, not an
+extension, and is never linked.
+
+**`Caches` (owner, 2026-11-27):** an extension's `Caches` folder is linked too, by the
+same rules (the most specific installed app, an ID of three or more labels, the
+extension source). It is then proposed for Quarantine as the app's own cache is
+(`classify.app-cache`), and every protection still wins over it, as over the app's
+own: the app running (`protect.app-running`), the item in use, security software
+(`protect.security-software`), cloud sync and the rest. #993 had left it out because
+linking it adds a proposal rather than caution; the owner chose to treat it as the
+app's own cache.
+
 ### Q3. Use Lumen's own uninstall records?
 
 When Lumen moved an app into Quarantine (ADR-0062), its ledger knows the bundle ID and
@@ -131,6 +153,11 @@ name.
 its ID. While the app can still be restored, its data shows with "{app} is in
 Quarantine; restoring it uses this data". It stays `REVIEW`. This is a second step,
 after the name-and-container step.
+
+*As built:* a recorded ID corroborates only itself (not names that extend it), and
+every other rule of Q1 still applies. A bundle Spotlight finds inside Lumen's own
+quarantine stores does not veto the claim, since an app held there is not installed;
+any other hit still does. A ledger that cannot be read corroborates nothing.
 
 ### Q4. Folders that are not named by bundle ID?
 

@@ -12,12 +12,15 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lumen_application::assess::{Assessed, Sources, decide_candidate, nested, select};
+use lumen_application::assess::{
+    Assessed, RemovedAppRecord, Sources, decide_candidate, nested, select,
+};
 use lumen_application::collect::{Inventory, ScanDomains, summarize};
 use lumen_application::gather::gather;
 use lumen_application::large::LargeFolders;
 use lumen_application::observe::below;
 use lumen_application::ports::{Clock, InventoryReport, JudgeError, JudgeFuture, JudgeModel};
+use lumen_application::scratch::{ScratchItems, roots as scratch_roots};
 use lumen_devkb::{Environment, KnowledgeBase, Markers, Root};
 use lumen_domain::{
     CaseSensitivity, CleanupMechanism, Evidence, Fact, JevRequest, JudgeDescriptor, Platform,
@@ -178,14 +181,17 @@ fn add_platform_markers(
 /// After pass 1: the removed apps whose data pass 2 links (ADR-0068). None
 /// unless every inventory was read completely, since only then can the
 /// owner's absence be stated and the data reviewed rather than decided as an
-/// installed app's. Each candidate is claimed only when `spotlight`, asked
-/// about its vendor part (the first two labels), answers that no bundle of
-/// that vendor is installed anywhere it sees (`Some(false)`); an unanswered
-/// lookup claims nothing. Every candidate is looked up; Spotlight only vetoes.
+/// installed app's. Lumen's own uninstall records (`uninstalled`) corroborate
+/// an ID as a container does. Each candidate is claimed only when
+/// `spotlight`, asked about its vendor part (the first two labels), answers
+/// that no bundle of that vendor is installed anywhere it sees
+/// (`Some(false)`); an unanswered lookup claims nothing. Every candidate is
+/// looked up; Spotlight only vetoes.
 #[cfg(target_os = "macos")]
 fn claim_removed_apps(
     markers: &mut PlatformMarkers,
     inventory: &PlatformInventory,
+    uninstalled: &[&str],
     spotlight: &mut dyn FnMut(&str) -> Option<bool>,
 ) {
     let complete = !inventory.reports.is_empty()
@@ -196,7 +202,7 @@ fn claim_removed_apps(
     markers.claimed = if complete {
         markers
             .removed
-            .candidates(&inventory.apps)
+            .candidates(&inventory.apps, uninstalled)
             .into_iter()
             .filter(|id| {
                 let raw = id.value.raw();
@@ -212,13 +218,124 @@ fn claim_removed_apps(
     };
 }
 
-/// Whether Spotlight finds a bundle whose ID is `vendor` or starts with it;
-/// `None` if it could not answer.
+/// Whether Spotlight finds a bundle whose ID is `vendor` or starts with it,
+/// outside Lumen's own files (`own`): an app held in Lumen's quarantine is
+/// not installed. `None` if it could not answer.
 #[cfg(target_os = "macos")]
-fn spotlight_related(vendor: &str) -> Option<bool> {
+fn spotlight_related(vendor: &str, own: &[RawPath]) -> Option<bool> {
     crate::usage::found_related(vendor)
         .ok()
-        .map(|found| !found.is_empty())
+        .map(|found| found.iter().any(|path| !inside_own(path, own)))
+}
+
+/// Whether `path` is one of `own` or inside one, component by component. A
+/// path that cannot be compared is not Lumen's, so it still vetoes a claim.
+#[cfg(target_os = "macos")]
+fn inside_own(path: &Path, own: &[RawPath]) -> bool {
+    let Ok(path) = crate::raw_path(path) else {
+        return false;
+    };
+    let path = path.as_bytes();
+    own.iter().any(|root| {
+        path == root.as_bytes()
+            || path
+                .strip_prefix(root.as_bytes())
+                .is_some_and(|rest| rest.starts_with(b"/"))
+    })
+}
+
+/// Lumen's own uninstall records (ADR-0062), from the ledger beside the
+/// index at `db`: [`records_by_id`]. None if there is no ledger yet. A ledger
+/// that cannot be read gives none too, and says so in the log: fewer records
+/// only means fewer claims (ADR-0068), never a less cautious decision.
+#[cfg(target_os = "macos")]
+fn uninstall_records(db: &Path) -> Uninstalls {
+    use lumen_domain::{ItemLocation, QuarantineState};
+    let ledger = db.with_file_name("ledger.db");
+    if !ledger.exists() {
+        return Uninstalls::new();
+    }
+    let read = || -> Result<Uninstalls, StoreError> {
+        let ledger =
+            lumen_store_sqlite::LedgerStore::new(lumen_store_sqlite::open_ledger(&ledger)?);
+        // The records first, then the states, so every recorded uninstall's
+        // state is read at least as late as its record (both append-only).
+        let apps = ledger.uninstalled_apps()?;
+        // Restorable: retained, or left in the store by a failed step.
+        let held = ledger
+            .operations()?
+            .into_iter()
+            .filter(|(state, _)| {
+                matches!(
+                    state,
+                    QuarantineState::Retained
+                        | QuarantineState::Failed {
+                            at: ItemLocation::Quarantine,
+                            ..
+                        }
+                )
+            })
+            .filter_map(|(_, entries)| entries.first().map(|entry| entry.operation))
+            .collect();
+        Ok(records_by_id(apps, &held))
+    };
+    read().unwrap_or_else(|error| {
+        tracing::warn!(%error, "uninstall records unreadable; none corroborates a removed app");
+        Uninstalls::new()
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn uninstall_records(_db: &Path) -> Uninstalls {
+    Uninstalls::new()
+}
+
+/// What Lumen recorded about each app it removed, by bundle ID compared
+/// without case.
+type Uninstalls = std::collections::BTreeMap<String, RemovedAppRecord>;
+
+/// `apps` (oldest first) by bundle ID without case: an ID is held when any of
+/// its uninstalls is still in `held`, and named by the latest record with a
+/// name.
+#[cfg(any(target_os = "macos", test))]
+fn records_by_id(
+    apps: Vec<lumen_store_sqlite::UninstalledApp>,
+    held: &BTreeSet<lumen_domain::OperationId>,
+) -> Uninstalls {
+    let mut by_id = Uninstalls::new();
+    for app in apps {
+        let record = by_id
+            .entry(app.bundle_id.raw().to_ascii_lowercase())
+            .or_insert(RemovedAppRecord {
+                name: None,
+                held: false,
+            });
+        record.held |= held.contains(&app.operation);
+        if app.name.is_some() {
+            record.name = app.name;
+        }
+    }
+    by_id
+}
+
+/// Gives each item of a removed app Lumen removed what Lumen recorded about
+/// that app (display only).
+fn attach_uninstalls(assessed: &mut [Assessed], uninstalls: &Uninstalls) {
+    if uninstalls.is_empty() {
+        return;
+    }
+    for item in assessed {
+        item.removed_app = uninstall_of(&group(item), uninstalls);
+    }
+}
+
+/// What Lumen recorded about the removed app that owns an item in `group`;
+/// `None` for any other group, or a removed app Lumen did not remove.
+fn uninstall_of(group: &Group, uninstalls: &Uninstalls) -> Option<RemovedAppRecord> {
+    match (&group.kind, &group.source) {
+        (GroupKind::RemovedApp, Some(id)) => uninstalls.get(&id.to_ascii_lowercase()).cloned(),
+        _ => None,
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -279,12 +396,42 @@ fn platform_contributions(
             contributions.evidence.push(link.location);
             contributions.relationships.push(link.relationship);
         }
+        // After every owner link: items an installed security app owns.
+        let security = security_evidence(&inventory.apps, &contributions.evidence, now);
+        contributions.evidence.extend(security);
         // Derived from the scan alone, so dated by it.
         contributions
             .evidence
             .extend(markers.web_profiles.evidence(home, entries, scanned_at));
     }
     contributions
+}
+
+/// `OwningSecuritySoftware` for the items an installed app owns whose
+/// signature carries the Endpoint Security entitlement (ADR-0060 rule 4,
+/// ADR-0070 step 5), read with `codesign` as the person. An unreadable
+/// signature adds nothing.
+#[cfg(target_os = "macos")]
+fn security_evidence(
+    apps: &[lumen_domain::Application],
+    evidence: &[Evidence],
+    now: lumen_domain::Timestamp,
+) -> Vec<Evidence> {
+    use lumen_platform_macos::management::{Run, endpoint_security_client};
+    use std::os::unix::ffi::OsStrExt as _;
+    let Ok(source) = SourceName::new("macos.codesign.endpoint-security") else {
+        return Vec::new();
+    };
+    lumen_application::security_owners::security_owner_evidence(
+        apps,
+        evidence,
+        &source,
+        now,
+        &mut |bundle| {
+            let path = Path::new(std::ffi::OsStr::from_bytes(bundle.as_bytes()));
+            endpoint_security_client(path, Run::AsCaller)
+        },
+    )
 }
 
 /// The most owning applications one gathering asks Spotlight about.
@@ -569,6 +716,8 @@ pub struct Assessment {
     /// Where each installed application is, for asking whether it runs
     /// (ADR-0059); empty where the platform does not say.
     pub apps: Vec<(lumen_domain::AppId, RawPath)>,
+    /// What Lumen recorded about each app it removed (ADR-0062).
+    uninstalls: Uninstalls,
     store: IndexStore,
     scan: ScanId,
 }
@@ -663,6 +812,15 @@ struct Places<'a> {
     home: Option<&'a RawPath>,
     /// Lumen's own files and folders.
     own: Vec<RawPath>,
+    /// The user's log and temporary folders (ADR-0070), whose items are
+    /// candidates of their own.
+    scratch: Vec<(RawPath, lumen_domain::ScratchKind)>,
+    /// The bundle IDs Lumen's own uninstalls moved.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only macOS links a removed app's data")
+    )]
+    uninstalled: Vec<String>,
 }
 
 /// Lumen's own files and folders, never offered as large folders: the index
@@ -724,7 +882,15 @@ fn find(
         report(progress, AssessStage::Markers, completed, total);
     })?;
     #[cfg(target_os = "macos")]
-    claim_removed_apps(&mut platform_markers, inventory, &mut spotlight_related);
+    {
+        let uninstalled: Vec<&str> = places.uninstalled.iter().map(String::as_str).collect();
+        claim_removed_apps(
+            &mut platform_markers,
+            inventory,
+            &uninstalled,
+            &mut |vendor| spotlight_related(vendor, &places.own),
+        );
+    }
     let mut found = Found {
         evidence: Vec::new(),
         relationships: Vec::new(),
@@ -733,9 +899,15 @@ fn find(
     };
     completed = 0;
     report(progress, AssessStage::Evidence, completed, total);
-    let mut large = LargeFolders::new(&store.scan_roots(scan)?, store.unlisted_directories(scan)?)
-        .keeping(places.own.iter().cloned());
+    let unlisted = store.unlisted_directories(scan)?;
+    // A large folder is never a scratch folder, around one or inside one:
+    // their items are decided one by one (ADR-0070).
+    let mut large = LargeFolders::new(&store.scan_roots(scan)?, unlisted.iter().cloned())
+        .keeping(places.own.iter().cloned())
+        .keeping(places.scratch.iter().map(|(root, _)| root.clone()));
+    let mut scratch = ScratchItems::new(&places.scratch, unlisted);
     for_each_page(store, scan, |page| {
+        scratch.observe(page);
         let produced = platform_contributions(inventory, &platform_markers, page, home, times);
         let known = matcher.matches(page, &markers, scanned_at);
         large.observe(page, produced.evidence.iter().chain(&known));
@@ -770,6 +942,18 @@ fn find(
     for folder in large.finish() {
         found.evidence.extend(folder.evidence(scanned_at));
         found.entries.push(folder.entry);
+    }
+    // Items of the user's log and temporary folders (ADR-0070), each once.
+    let mut listed: HashSet<_> = found
+        .entries
+        .iter()
+        .map(|entry| entry.identity().clone())
+        .collect();
+    for (entry, evidence) in scratch.finish(scanned_at) {
+        if listed.insert(entry.identity().clone()) {
+            found.entries.push(entry);
+        }
+        found.evidence.extend(evidence);
     }
     Ok(found)
 }
@@ -813,6 +997,7 @@ fn prepare_with_progress(
     // The scan's facts and what is derived from them alone are dated by the
     // scan, so assessing it again records nothing new.
     let scanned_at = store.scan_finished_at(scan)?.unwrap_or(now);
+    let uninstalls = uninstall_records(db);
     let found = find(
         &store,
         scan,
@@ -821,6 +1006,11 @@ fn prepare_with_progress(
         &Places {
             home: home.as_ref(),
             own: own_paths(db),
+            // macOS only for now: Windows declares its user `Temp` folder a
+            // Disk Cleanup cache, which makes the folder itself a candidate
+            // around its items; that is resolved before Windows is added.
+            scratch: scratch_roots(home.as_ref().filter(|_| platform == Platform::Macos), None),
+            uninstalled: uninstalls.keys().cloned().collect(),
         },
         (scanned_at, now),
         progress,
@@ -875,6 +1065,7 @@ fn prepare_with_progress(
         inventories_complete,
         store_volumes: stores.and_then(|s| s.volumes),
         apps,
+        uninstalls,
         store,
         scan,
     })
@@ -941,6 +1132,12 @@ pub enum GroupKind {
     /// Data left by an application that is no longer installed (ADR-0068):
     /// linked to it by a corroborated bundle ID, and its absence stated.
     RemovedApp,
+    /// An item directly in the user's log folder (ADR-0070), when nothing
+    /// above classifies it.
+    Logs,
+    /// An item directly in the user's temporary folder (ADR-0070), when
+    /// nothing above classifies it.
+    Temporary,
     /// Anything else.
     Other,
 }
@@ -970,9 +1167,10 @@ pub fn group(assessed: &Assessed) -> Group {
 
 /// The group of `subject`, from the evidence about it alone: a knowledge-base
 /// match first (named after its tool), then an application data location
-/// (named after the owning application, when known).
+/// (named after the owning application, when known), then the user's log or
+/// temporary folder (ADR-0070; still named after its owner, when known).
 fn group_of(kb: Option<&KnowledgeBase>, subject: &Subject, evidence: &[Evidence]) -> Group {
-    use lumen_domain::AppDataKind;
+    use lumen_domain::{AppDataKind, ScratchKind};
     let about = || {
         evidence
             .iter()
@@ -1028,12 +1226,22 @@ fn group_of(kb: Option<&KnowledgeBase>, subject: &Subject, evidence: &[Evidence]
     // A cache that holds a browser profile is kept as the app's data.
     let cache = cache && !about().any(|fact| matches!(fact, Fact::BrowserProfile { .. }));
     let data = about().any(|fact| matches!(fact, Fact::AppDataLocation { .. }));
+    let scratch = about().find_map(|fact| match fact {
+        Fact::ScratchLocation { kind } => Some(*kind),
+        _ => None,
+    });
     let kind = if cache {
         GroupKind::AppCache
     } else if data {
         GroupKind::AppData
     } else {
-        GroupKind::Other
+        match scratch {
+            Some(ScratchKind::Logs) => GroupKind::Logs,
+            Some(ScratchKind::Temporary) => GroupKind::Temporary,
+            // A location kind added later is shown with the rest until it
+            // has its own group.
+            Some(_) | None => GroupKind::Other,
+        }
     };
     Group {
         kind,
@@ -1271,6 +1479,7 @@ pub fn assess_with_progress(
             );
         },
     ));
+    attach_uninstalls(&mut assessed, &assessment.uninstalls);
     let count = |verdict: lumen_domain::Verdict| {
         assessed
             .iter()
@@ -1313,6 +1522,54 @@ mod tests {
     use lumen_policy::{Observed, PolicyInput};
 
     use super::*;
+
+    /// An app whose signature has no Endpoint Security entitlement marks
+    /// nothing it owns as security software, and an owner with no installed
+    /// bundle is never probed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_an_entitled_signature_marks_owned_items() -> Result<(), Box<dyn std::error::Error>> {
+        use lumen_domain::{
+            AppId, AppIdScheme, Application, Basis, Fact, Provenance, Subject, UntrustedText,
+        };
+        let calculator = AppId {
+            scheme: AppIdScheme::BundleId,
+            value: UntrustedText::new("com.apple.calculator"),
+        };
+        let app = Application {
+            ids: BTreeSet::from([calculator.clone()]),
+            name: None,
+            version: None,
+            vendor: None,
+            signature: None,
+            install_locations: vec![RawPath::from_unix_bytes(
+                b"/System/Applications/Calculator.app".to_vec(),
+            )?],
+            sources: BTreeSet::new(),
+            uninstall: None,
+        };
+        let owned = Evidence {
+            subject: Subject::File {
+                identity: FileIdentity {
+                    volume: VolumeId::new("dev:1")?,
+                    file: FileId::new(1),
+                },
+            },
+            fact: Fact::OwningApplication(calculator),
+            basis: Basis::Observed,
+            provenance: Provenance {
+                source: SourceName::new("test")?,
+                observed_at: Timestamp::UNIX_EPOCH,
+            },
+        };
+        let now = Timestamp::UNIX_EPOCH;
+        assert_eq!(
+            security_evidence(&[app], std::slice::from_ref(&owned), now),
+            Vec::new()
+        );
+        assert_eq!(security_evidence(&[], &[owned], now), Vec::new());
+        Ok(())
+    }
 
     /// Usage facts are only about owning applications, never say an
     /// application is missing, and nothing comes of an owner Spotlight
@@ -1696,6 +1953,8 @@ mod tests {
                 &Places {
                     home: None,
                     own: Vec::new(),
+                    scratch: Vec::new(),
+                    uninstalled: Vec::new(),
                 },
                 (Timestamp::UNIX_EPOCH, Timestamp::UNIX_EPOCH),
                 &mut |event| events.push(event),
@@ -1777,6 +2036,8 @@ mod tests {
             &Places {
                 home: None,
                 own: Vec::new(),
+                scratch: Vec::new(),
+                uninstalled: Vec::new(),
             },
             (Timestamp::UNIX_EPOCH, Timestamp::UNIX_EPOCH),
             &mut |_| {},
@@ -1848,6 +2109,8 @@ mod tests {
             &Places {
                 home: None,
                 own: Vec::new(),
+                scratch: Vec::new(),
+                uninstalled: Vec::new(),
             },
             (Timestamp::UNIX_EPOCH, Timestamp::UNIX_EPOCH),
             &mut |_| {},
@@ -1894,6 +2157,18 @@ mod tests {
         found: &[FilesystemEntry],
         context: &Context,
     ) -> Result<Vec<Decided>, Box<dyn std::error::Error>> {
+        decided_observing(entries, gathered, found, context, &[])
+    }
+
+    /// As [`decided_with`], with `observed` also seen at decision time, as
+    /// the probes' answers are (an application running, for example).
+    fn decided_observing(
+        entries: &[FilesystemEntry],
+        gathered: &lumen_application::gather::Gathered,
+        found: &[FilesystemEntry],
+        context: &Context,
+        observed: &[Evidence],
+    ) -> Result<Vec<Decided>, Box<dyn std::error::Error>> {
         let mut graph = lumen_graph::Graph::new();
         for relationship in &gathered.relationships {
             graph.add(relationship.clone())?;
@@ -1933,7 +2208,10 @@ mod tests {
                         observed_at: Timestamp::UNIX_EPOCH,
                     },
                 };
-                let input = lumen_application::assess::assemble(candidate, &[free], &sources);
+                let fresh: Vec<Evidence> = std::iter::once(free)
+                    .chain(observed.iter().cloned())
+                    .collect();
+                let input = lumen_application::assess::assemble(candidate, &fresh, &sources);
                 let decision = lumen_policy::evaluate(&input)?;
                 let rules = decision
                     .fired_rules()
@@ -2012,6 +2290,8 @@ mod tests {
             scanned("/Users/ana/Library/Containers/net.example.Notes", 1, 0),
             scanned("/Users/ana/Library/Containers/org.vendor.Vpn", 2, 0),
             scanned("/Users/ana/Library/Containers/io.other.Unasked", 3, 0),
+            // No container: only Lumen's own uninstall record vouches for it.
+            scanned("/Users/ana/Library/Caches/dev.example.Editor", 4, 0),
         ];
         let inventory = |status| PlatformInventory {
             reports: vec![app_report(status, &["com.other.App"])],
@@ -2021,7 +2301,7 @@ mod tests {
         let mut spotlight = |id: &str| {
             asked.push(id.to_owned());
             match id {
-                "net.example" => Some(false),
+                "net.example" | "dev.example" => Some(false),
                 "org.vendor" => Some(true),
                 _ => None,
             }
@@ -2030,12 +2310,14 @@ mod tests {
         claim_removed_apps(
             &mut markers,
             &inventory(SourceStatus::Partial),
+            &[],
             &mut spotlight,
         );
         assert!(markers.claimed.is_empty());
         claim_removed_apps(
             &mut markers,
             &inventory(SourceStatus::Complete),
+            &["DEV.example.editor"],
             &mut spotlight,
         );
         assert_eq!(
@@ -2044,14 +2326,28 @@ mod tests {
                 .iter()
                 .map(|id| id.value.raw())
                 .collect::<Vec<_>>(),
-            ["net.example.Notes"],
+            ["dev.example.Editor", "net.example.Notes"],
             "found related, or not answered: not claimed"
         );
         assert_eq!(
             asked,
-            ["io.other", "net.example", "org.vendor"],
+            ["dev.example", "io.other", "net.example", "org.vendor"],
             "every candidate's vendor is looked up, only when complete"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_spotlight_hits_outside_lumens_own_files_count() {
+        let own = [RawPath::from_unix_bytes(
+            b"/Users/ana/Library/Application Support/Lumen/Quarantine".to_vec(),
+        )
+        .unwrap_or_else(|e| unreachable!("{e}"))];
+        let held = Path::new("/Users/ana/Library/Application Support/Lumen/Quarantine/1/Zed.app");
+        let sibling = Path::new("/Users/ana/Library/Application Support/Lumen/QuarantineX/Zed.app");
+        assert!(inside_own(held, &own));
+        assert!(!inside_own(sibling, &own), "compared by component");
+        assert!(!inside_own(Path::new("/Applications/Zed.app"), &own));
     }
 
     /// End to end on a Mac: a removed app's data is linked, its absence comes
@@ -2073,7 +2369,7 @@ mod tests {
                 .collect(),
         };
         let mut markers = markers_for(&entries);
-        claim_removed_apps(&mut markers, &inventory, &mut |_| Some(false));
+        claim_removed_apps(&mut markers, &inventory, &[], &mut |_| Some(false));
         let home = RawPath::from_unix_bytes(b"/Users/ana".to_vec()).ok();
         let produced = platform_contributions(
             &PlatformInventory {
@@ -2124,6 +2420,161 @@ mod tests {
                 rules.iter().any(|r| r == "classify.orphan"),
                 "{path}: {rules:?}"
             );
+        }
+        Ok(())
+    }
+
+    /// An installed app's own cache and its helper's cache, `com.example.Editor`.
+    #[cfg(target_os = "macos")]
+    fn editor_cache_entries() -> Vec<FilesystemEntry> {
+        vec![
+            scanned("/Users/ana/Library/Caches/com.example.Editor", 1, 0),
+            scanned(
+                "/Users/ana/Library/Caches/com.example.Editor/Cache.db",
+                2,
+                4_096,
+            ),
+            scanned("/Users/ana/Library/Caches/com.example.Editor.Helper", 3, 0),
+            scanned(
+                "/Users/ana/Library/Caches/com.example.Editor.Helper/Cache.db",
+                4,
+                4_096,
+            ),
+        ]
+    }
+
+    /// [`editor_cache_entries`] linked to the installed app and decided, its
+    /// signature saying it is security software when `security`, and the app
+    /// running when `running`. Sorted by path.
+    #[cfg(target_os = "macos")]
+    fn editor_cache_decided(
+        security: bool,
+        running: bool,
+    ) -> Result<Vec<Decided>, Box<dyn std::error::Error>> {
+        let entries = editor_cache_entries();
+        let reports = vec![app_report(
+            lumen_domain::SourceStatus::Complete,
+            &["com.example.Editor"],
+        )];
+        let mut apps: Vec<lumen_domain::Application> = reports
+            .iter()
+            .flat_map(|r| r.applications.clone())
+            .collect();
+        let bundle = RawPath::from_unix_bytes(b"/Applications/Editor.app".to_vec())?;
+        for app in &mut apps {
+            app.install_locations.push(bundle.clone());
+        }
+        let owner = lumen_domain::AppId {
+            scheme: lumen_domain::AppIdScheme::BundleId,
+            value: lumen_domain::UntrustedText::new("com.example.Editor"),
+        };
+        let home = RawPath::from_unix_bytes(b"/Users/ana".to_vec())?;
+        let (mut evidence, mut relationships) = (Vec::new(), Vec::new());
+        for link in lumen_platform_macos::support::link_support_locations(
+            &home,
+            &apps,
+            &entries,
+            Timestamp::UNIX_EPOCH,
+        ) {
+            evidence.push(link.evidence);
+            evidence.push(link.location);
+            relationships.push(link.relationship);
+        }
+        let source = SourceName::new("test")?;
+        if security {
+            let found = lumen_application::security_owners::security_owner_evidence(
+                &apps,
+                &evidence,
+                &source,
+                Timestamp::UNIX_EPOCH,
+                &mut |_| Some(true),
+            );
+            evidence.extend(found);
+        }
+        let mut domains = ScanDomains::new();
+        domains.add(&entries);
+        let summary = summarize(&reports);
+        let gathered = gather(
+            &entries,
+            &domains,
+            &summary,
+            evidence,
+            relationships,
+            Timestamp::UNIX_EPOCH,
+            Timestamp::UNIX_EPOCH,
+        );
+        let context = Context {
+            platform: Platform::Macos,
+            home: Some(home),
+            windows_dir: None,
+            local_app_data: None,
+            mechanisms: BTreeSet::from([CleanupMechanism::QuarantineRename]),
+            complete_sources: summary.complete_sources.clone(),
+            single_user: false,
+        };
+        let observed: Vec<Evidence> = running
+            .then(|| Evidence {
+                subject: Subject::Application { id: owner.clone() },
+                fact: Fact::ApplicationRunning {
+                    app: owner.clone(),
+                    running: true,
+                },
+                basis: Basis::Observed,
+                provenance: Provenance {
+                    source: source.clone(),
+                    observed_at: Timestamp::UNIX_EPOCH,
+                },
+            })
+            .into_iter()
+            .collect();
+        let mut decided = decided_observing(&entries, &gathered, &entries, &context, &observed)?;
+        decided.sort();
+        Ok(decided)
+    }
+
+    /// Owner decision 2026-11-27 (design Q2): an installed app's extension
+    /// cache is linked to the app and proposed as the app's own cache is;
+    /// every protection still wins over it, the app running and the app
+    /// being security software included.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_extension_cache_is_proposed_like_its_apps_unless_protected()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let paths = |decided: &[Decided]| -> Vec<String> {
+            decided.iter().map(|(path, _, _)| path.clone()).collect()
+        };
+        let free = editor_cache_decided(false, false)?;
+        assert_eq!(
+            paths(&free),
+            [
+                "/Users/ana/Library/Caches/com.example.Editor",
+                "/Users/ana/Library/Caches/com.example.Editor.Helper",
+            ]
+        );
+        for (path, verdict, rules) in &free {
+            assert_eq!(*verdict, Verdict::Quarantine, "{path}: {rules:?}");
+            assert!(
+                rules.iter().any(|r| r == "classify.app-cache"),
+                "{path}: {rules:?}"
+            );
+        }
+        for (case, decided, rule) in [
+            (
+                "running",
+                editor_cache_decided(false, true)?,
+                "protect.app-running",
+            ),
+            (
+                "security",
+                editor_cache_decided(true, false)?,
+                "protect.security-software",
+            ),
+        ] {
+            assert_eq!(paths(&decided), paths(&free), "{case}");
+            for (path, verdict, rules) in &decided {
+                assert_eq!(*verdict, Verdict::Keep, "{case} {path}: {rules:?}");
+                assert!(rules.iter().any(|r| r == rule), "{case} {path}: {rules:?}");
+            }
         }
         Ok(())
     }
@@ -2243,6 +2694,8 @@ mod tests {
             &Places {
                 home: None,
                 own: Vec::new(),
+                scratch: Vec::new(),
+                uninstalled: Vec::new(),
             },
             (Timestamp::UNIX_EPOCH, Timestamp::UNIX_EPOCH),
             &mut |_| {},
@@ -2266,6 +2719,109 @@ mod tests {
             Timestamp::UNIX_EPOCH,
         );
         assert_eq!(select(&gathered, &found.entries).len(), 1);
+        Ok(())
+    }
+
+    /// Each item of the user's log folder is a candidate of its own, dated by
+    /// its newest change, and no large folder is chosen around them
+    /// (ADR-0070).
+    #[test]
+    fn log_folder_items_are_candidates_of_their_own() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = lumen_testkit::Fixture::build(&[])?;
+        let mut store = IndexStore::new(open_index(&fixture.root().join("index.db"))?);
+        let scan: ScanId = "0190f0d2-6c1e-7a3b-8c4d-5e6f708192a7".parse()?;
+        let home = RawPath::from_unix_bytes(b"/Users/ana".to_vec())?;
+        store.begin_scan(scan, Timestamp::UNIX_EPOCH, std::slice::from_ref(&home))?;
+        let gib = 1_u64 << 30;
+        let dated = |path: &str, file: u128, bytes: u64, secs: i64| {
+            let mut entry = scanned(path, file, bytes);
+            let at = Timestamp::from_unix(secs, 0).ok();
+            entry.times.modified = at;
+            entry.times.changed = at;
+            entry
+        };
+        let logs = "/Users/ana/Library/Logs";
+        store.insert_entries(
+            scan,
+            &[
+                dated("/Users/ana", 1, 0, 1),
+                dated("/Users/ana/Library", 2, 0, 1),
+                dated(logs, 3, 0, 1),
+                dated(&format!("{logs}/App"), 4, 0, 10),
+                dated(&format!("{logs}/App/a.log"), 5, 2 * gib, 20),
+                dated(&format!("{logs}/b.log"), 6, 2 * gib, 30),
+            ],
+        )?;
+        let readable = lumen_application::ports::DirOutcome {
+            access: AccessState::Readable,
+            complete: true,
+        };
+        let listed: Vec<_> = ["/Users/ana", "/Users/ana/Library", logs]
+            .into_iter()
+            .chain([format!("{logs}/App").as_str()])
+            .map(|p| RawPath::from_unix_bytes(p.as_bytes().to_vec()).map(|p| (p, readable)))
+            .collect::<Result<_, _>>()?;
+        store.insert_listings(scan, &listed)?;
+        let inventory = PlatformInventory {
+            reports: Vec::new(),
+            #[cfg(target_os = "macos")]
+            apps: Vec::new(),
+            #[cfg(windows)]
+            declarations: Vec::new(),
+        };
+        let kb = KnowledgeBase::builtin()?;
+        let env = Environment {
+            platform: Platform::Linux,
+            volumes: Vec::new(),
+            home: None,
+            local_app_data: None,
+            roaming_app_data: None,
+            vars: Vec::new(),
+        };
+        let scanned_at = Timestamp::from_unix(1_000, 0)?;
+        let found = find(
+            &store,
+            scan,
+            &inventory,
+            &kb.matcher(&env),
+            &Places {
+                home: None,
+                own: Vec::new(),
+                scratch: scratch_roots(Some(&home), None),
+                uninstalled: Vec::new(),
+            },
+            (scanned_at, scanned_at),
+            &mut |_| {},
+        )?;
+        let mut paths: Vec<&[u8]> = found.entries.iter().map(|e| e.path.as_bytes()).collect();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [
+                format!("{logs}/App").as_bytes(),
+                format!("{logs}/b.log").as_bytes()
+            ],
+            "the items, and no large folder around them"
+        );
+        let newest = |path: &str| {
+            let entry = found
+                .entries
+                .iter()
+                .find(|e| e.path.as_bytes() == path.as_bytes())?;
+            found.evidence.iter().find_map(|record| match record.fact {
+                Fact::NewestChange { at, as_of }
+                    if record.subject
+                        == (Subject::File {
+                            identity: entry.identity().clone(),
+                        }) =>
+                {
+                    Some((at.unix_seconds(), as_of))
+                }
+                _ => None,
+            })
+        };
+        assert_eq!(newest(&format!("{logs}/App")), Some((20, scanned_at)));
+        assert_eq!(newest(&format!("{logs}/b.log")), Some((30, scanned_at)));
         Ok(())
     }
 
@@ -2330,6 +2886,8 @@ mod tests {
             &Places {
                 home: None,
                 own: Vec::new(),
+                scratch: Vec::new(),
+                uninstalled: Vec::new(),
             },
             (Timestamp::UNIX_EPOCH, Timestamp::UNIX_EPOCH),
             &mut |_| {},
@@ -2608,6 +3166,54 @@ mod tests {
     }
 
     #[test]
+    fn log_and_temporary_items_are_grouped_by_location_under_a_known_owner() {
+        use lumen_domain::{AppId, AppIdScheme, ScratchKind, UntrustedText};
+        let grouped = |facts: &[Fact]| {
+            let input = input(facts);
+            group_of(None, &input.subject, &input.evidence)
+        };
+        let scratch = |kind| Fact::ScratchLocation { kind };
+        assert_eq!(
+            grouped(&[scratch(ScratchKind::Logs)]),
+            Group {
+                kind: GroupKind::Logs,
+                source: None
+            }
+        );
+        assert_eq!(
+            grouped(&[scratch(ScratchKind::Temporary)]),
+            Group {
+                kind: GroupKind::Temporary,
+                source: None
+            }
+        );
+        let owner = Fact::OwningApplication(AppId {
+            scheme: AppIdScheme::BundleId,
+            value: UntrustedText::new("com.example.app"),
+        });
+        assert_eq!(
+            grouped(&[scratch(ScratchKind::Logs), owner.clone()]),
+            Group {
+                kind: GroupKind::Logs,
+                source: Some("com.example.app".to_owned())
+            },
+            "shown under its owner"
+        );
+        assert_eq!(
+            grouped(&[
+                scratch(ScratchKind::Temporary),
+                owner,
+                Fact::AppDataLocation {
+                    kind: AppDataKind::Caches
+                }
+            ])
+            .kind,
+            GroupKind::AppCache,
+            "a cache classification comes first"
+        );
+    }
+
+    #[test]
     fn a_removed_apps_data_is_its_own_group_once_its_absence_is_stated() {
         use lumen_domain::{AppId, AppIdScheme, UntrustedText};
         let app = AppId {
@@ -2651,6 +3257,62 @@ mod tests {
                 source: Some("net.example.Notes".to_owned())
             }
         );
+    }
+
+    #[test]
+    fn lumens_record_names_a_removed_app_and_says_whether_it_is_held()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use lumen_domain::{OperationId, UntrustedText};
+        use lumen_store_sqlite::UninstalledApp;
+        let operation =
+            |n: u8| format!("0190f0d2-6c1e-7a3b-8c4d-5e6f7081920{n}").parse::<OperationId>();
+        let (first, again, other) = (operation(1)?, operation(2)?, operation(3)?);
+        let app = |operation, id: &str, name: Option<&str>| UninstalledApp {
+            operation,
+            bundle_id: UntrustedText::new(id),
+            name: name.map(UntrustedText::new),
+        };
+        let records = records_by_id(
+            vec![
+                app(first, "dev.zed.Zed", Some("Zed")),
+                app(again, "DEV.ZED.ZED", None),
+                app(other, "net.example.Notes", Some("Notes")),
+            ],
+            &BTreeSet::from([first]),
+        );
+        let zed = RemovedAppRecord {
+            name: Some(UntrustedText::new("Zed")),
+            held: true,
+        };
+        assert_eq!(
+            records.get("dev.zed.zed"),
+            Some(&zed),
+            "any held, last name"
+        );
+        assert_eq!(
+            records.get("net.example.notes").map(|r| r.held),
+            Some(false),
+            "restored or removed for good"
+        );
+        let removed = |kind, source: &str| Group {
+            kind,
+            source: Some(source.to_owned()),
+        };
+        assert_eq!(
+            uninstall_of(&removed(GroupKind::RemovedApp, "dev.zed.Zed"), &records),
+            Some(zed)
+        );
+        assert_eq!(
+            uninstall_of(&removed(GroupKind::AppData, "dev.zed.Zed"), &records),
+            None,
+            "only a removed app's data"
+        );
+        assert_eq!(
+            uninstall_of(&removed(GroupKind::RemovedApp, "io.other.App"), &records),
+            None,
+            "removed without Lumen"
+        );
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]

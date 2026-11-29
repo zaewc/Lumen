@@ -3,8 +3,8 @@
 //!
 //! Only a knowledge-base entry's `official_action` runs: a program name and
 //! literal arguments, never a string from the page, the user or the AI. The
-//! program is found as the user's terminal would find it (the login shell's
-//! `PATH`, then the usual install locations), and runs as the user without a
+//! program is found only in the fixed system and Homebrew install folders
+//! (never through the login shell or a user-writable folder), and runs as the user without a
 //! shell, with input closed, in the home folder, for at most
 //! [`TIME_LIMIT`]. What it removes cannot be restored; the caller has
 //! confirmed that with the user.
@@ -96,80 +96,41 @@ pub enum ToolError {
     },
 }
 
-/// Directories the user's terminal searches: the login shell's `PATH` on
-/// Unix (an app started from the Dock or Finder has a much shorter one),
-/// then this process's own `PATH`, then the usual install locations.
+/// Directories a confirmed tool command may be found in: the fixed system and
+/// Homebrew install locations on Unix, the process's `PATH` on Windows.
+///
+/// Never the login shell (it would run the user's `~/.zshenv` and similar as a
+/// child of this app, with this app's macOS privacy grants) and never a folder
+/// the user's own tools write to, such as `~/.local/bin`: code planted there by
+/// another process could otherwise run with this app's access.
 pub(crate) fn search_dirs(home: &Path) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
+    let _ = home;
     #[cfg(unix)]
-    if let Some(path) = login_shell_path() {
-        dirs.extend(std::env::split_paths(&path));
-    }
-    if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
-    }
-    #[cfg(unix)]
-    {
-        dirs.extend(
-            ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
-                .into_iter()
-                .map(PathBuf::from),
-        );
-        dirs.extend(
-            [
-                ".local/bin",
-                ".cargo/bin",
-                "Library/pnpm",
-                ".local/share/pnpm",
-                "go/bin",
-            ]
-            .into_iter()
-            .map(|dir| home.join(dir)),
-        );
-    }
+    let mut dirs: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    #[cfg(windows)]
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
     #[cfg(windows)]
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         dirs.push(PathBuf::from(local).join("pnpm"));
     }
-    let _ = home;
     dirs.retain(|dir| dir.is_absolute());
     dirs
 }
 
-/// The `PATH` the user's login shell sets up, from running it with a fixed
-/// script and no input; `None` if it does not answer within 5 s.
-#[cfg(unix)]
-fn login_shell_path() -> Option<std::ffi::OsString> {
-    use std::io::Read as _;
-    use std::os::unix::ffi::OsStringExt as _;
-
-    let shell = std::env::var_os("SHELL")
-        .map(PathBuf::from)
-        .filter(|shell| shell.is_absolute())
-        .unwrap_or_else(|| PathBuf::from("/bin/zsh"));
-    let mut child = Command::new(shell)
-        .args(["-l", "-c", "printf %s \"$PATH\""])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if started.elapsed() > Duration::from_secs(5) => {
-                let _killed = child.kill();
-                let _reaped = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-        }
-    }
-    let mut bytes = Vec::new();
-    child.stdout.take()?.read_to_end(&mut bytes).ok()?;
-    Some(std::ffi::OsString::from_vec(bytes))
+/// The program a confirmed `command` would run, by absolute path, so the
+/// confirmation can show it.
+///
+/// # Errors
+///
+/// [`ToolError::NotFound`] if the program is not installed.
+pub fn locate(command: &ToolCommand, home: &Path) -> Result<PathBuf, ToolError> {
+    find_in(&command.program, &search_dirs(home))
+        .ok_or_else(|| ToolError::NotFound(command.program.clone()))
 }
 
 /// Whether `path` is a file this user may run.
@@ -180,7 +141,16 @@ fn runnable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+        // Not one that group or others may rewrite, nor one they could swap
+        // out through a folder they may write to.
+        let folder_closed = path
+            .parent()
+            .and_then(|dir| std::fs::metadata(dir).ok())
+            .is_some_and(|dir| dir.permissions().mode() & 0o022 == 0);
+        meta.is_file()
+            && meta.permissions().mode() & 0o111 != 0
+            && meta.permissions().mode() & 0o022 == 0
+            && folder_closed
     }
     #[cfg(not(unix))]
     {
@@ -234,6 +204,31 @@ pub fn run(command: &ToolCommand, home: &Path, limit: Duration) -> Result<ToolRu
     run_with_dirs(command, home, limit, &search_dirs(home))
 }
 
+/// Runs `command` as the exact `program` the user confirmed (from
+/// [`locate`]), never looking the name up again. Refuses if that file is no
+/// longer a runnable file others cannot write.
+fn run_located(
+    command: &ToolCommand,
+    program: &Path,
+    home: &Path,
+    limit: Duration,
+) -> Result<ToolRun, ToolError> {
+    if !runnable(program) {
+        return Err(ToolError::NotFound(command.program.clone()));
+    }
+    let dirs = search_dirs(home);
+    let mut process = process(program, &command.args, home);
+    process.env("PATH", std::env::join_paths(&dirs)?);
+    let run = run_command(process, program, limit)?;
+    tracing::info!(
+        entry = %command.entry,
+        success = run.success,
+        timed_out = run.timed_out,
+        "tool command finished"
+    );
+    Ok(run)
+}
+
 /// Run a confirmed command and observe its matched volumes. Read failures do
 /// not fail cleanup; tool failures still report any observed space change.
 ///
@@ -241,11 +236,12 @@ pub fn run(command: &ToolCommand, home: &Path, limit: Duration) -> Result<ToolRu
 /// The same errors as [`run`].
 pub fn run_measured(
     command: &ToolCommand,
+    program: &Path,
     home: &Path,
     limit: Duration,
     targets: &[(lumen_domain::RawPath, lumen_domain::VolumeId)],
 ) -> Result<ToolRun, ToolError> {
-    observe_run(targets, || run(command, home, limit))
+    observe_run(targets, || run_located(command, program, home, limit))
 }
 
 fn observe_run(
@@ -332,6 +328,23 @@ pub(crate) fn inspect_program(
 
 fn process(program: &Path, args: &[String], dir: &Path) -> Command {
     let mut command = Command::new(program);
+    // Nothing of this app's environment goes down: only what a tool needs.
+    #[cfg(unix)]
+    {
+        command.env_clear();
+        if let Ok(path) = std::env::join_paths(search_dirs(dir)) {
+            command.env("PATH", path);
+        }
+        for (key, value) in std::env::vars_os() {
+            let keep = key.to_str().is_some_and(|key| {
+                matches!(key, "HOME" | "USER" | "LOGNAME" | "TMPDIR" | "LANG")
+                    || key.starts_with("LC_")
+            });
+            if keep {
+                command.env(key, value);
+            }
+        }
+    }
     command
         .args(args)
         .current_dir(dir)
@@ -533,6 +546,61 @@ mod tests {
         )?;
         assert!(run.success, "{}", run.output);
         assert_eq!(run.output, "helper available");
+        Ok(())
+    }
+
+    #[test]
+    fn user_writable_folders_and_the_login_shell_are_never_searched() {
+        let home = Path::new("/Users/someone");
+        let dirs = search_dirs(home);
+        assert!(dirs.iter().all(|dir| !dir.starts_with(home)), "{dirs:?}");
+        assert!(dirs.iter().all(|dir| dir.starts_with("/opt/homebrew")
+            || dir.starts_with("/usr")
+            || dir.starts_with("/bin")));
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)] // a temporary fixture file
+    fn a_program_others_can_rewrite_is_not_run() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let fx = fixture();
+        let bin = fx.path("bin").unwrap_or_else(|e| unreachable!("{e}"));
+        let tool = script(&fx, "bin/tool", "true");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o775))
+            .unwrap_or_else(|e| unreachable!("{e}"));
+        assert_eq!(find_in("tool", &[bin]), None, "group-writable");
+    }
+
+    #[test]
+    fn a_command_gets_only_a_small_environment() -> Result<(), Box<dyn std::error::Error>> {
+        let fx = fixture();
+        let program = script(&fx, "bin/env", "/usr/bin/env");
+        let run = run_program(&program, &[], fx.root(), Duration::from_secs(10))?;
+        assert!(run.success, "{}", run.output);
+        assert!(!run.output.contains("CARGO"), "{}", run.output);
+        assert!(!run.output.contains("SHELL="), "{}", run.output);
+        Ok(())
+    }
+
+    #[test]
+    fn the_confirmed_program_runs_and_a_changed_one_does_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fx = fixture();
+        let command = ToolCommand {
+            entry: "fixture".into(),
+            tool: "Fixture".into(),
+            program: "tool".into(),
+            args: Vec::new(),
+            removes_data: false,
+        };
+        let program = script(&fx, "bin/tool", "printf ran");
+        let run = run_located(&command, &program, fx.root(), Duration::from_secs(10))?;
+        assert_eq!(run.output, "ran");
+        let gone = fx.path("bin/missing")?;
+        assert!(matches!(
+            run_located(&command, &gone, fx.root(), Duration::from_secs(10)),
+            Err(ToolError::NotFound(_))
+        ));
         Ok(())
     }
 

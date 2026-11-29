@@ -56,7 +56,6 @@ export const es: Messages = {
       quarantine: "En Cuarentena",
       atLeast: (size: string) => `al menos ${size}`,
       found: (n: string) => `${n} leídos`,
-      openExplore: "Abrir Explorar",
       showProgress: "Mostrar progreso",
       cleaned: (n: number, size: string) => `${items(n)} (${size}) se movieron a Cuarentena.`,
       none: "Todavía no se ha analizado nada. Analiza el disco para explorar su contenido y las pruebas que respaldan cada decisión.",
@@ -80,7 +79,7 @@ export const es: Messages = {
       ownCommand: "Comando propio",
       xcodeManage: "Gestiona los runtimes en Xcode › Settings › Components.",
       dockerManage:
-        "Lo que Docker cuenta como sin usar incluye volúmenes y contenedores detenidos, que pueden guardar datos que necesitas. Su limpieza solo se ejecuta desde Explorar, después de que confirmes el comando completo, y conserva los volúmenes.",
+        "Lo que Docker cuenta como sin usar incluye volúmenes y contenedores detenidos, que pueden guardar datos que necesitas. Su limpieza solo se ejecuta después de que confirmes el comando completo, y conserva los volúmenes.",
       sharedStoreNote:
         "Los proyectos enlazan a este almacén. Su comando propio conserva lo que aún usan.",
       cacheNote: "Se vuelve a descargar cuando hace falta.",
@@ -232,10 +231,13 @@ export const es: Messages = {
     failed: "Lumen no pudo decidir qué hacer con lo encontrado. Tus archivos no han cambiado.",
   },
   results: {
+    search: "Buscar nombres, rutas, ID de apps",
     apps: {
       part: "La app",
       proposed: (size: string) => `${size} propuesto`,
       notMeasured: "Tamaño desconocido",
+      smallGroup: (n: number) => `${n} apps y paquetes pequeños`,
+      systemGroup: (n: number) => `${n} apps del sistema`,
       checking: "Comprobando si se puede mover…",
       refused: "Esta app no se puede mover ahora.",
       moved: (n: number) => `Se movieron ${n} apps a Cuarentena.`,
@@ -243,9 +245,6 @@ export const es: Messages = {
       copiesMoved: (n: number) => `Se movieron ${n} copias a Cuarentena.`,
       copiesNotMoved: (n: number) => `${n} copias no se movieron.`,
       title: "Apps",
-      seeAll: "Ver todas las apps instaladas",
-      outside: (n: number) =>
-        `Hay ${count(n)} ${n === 1 ? "app más" : "apps más"} en lugares que este análisis no leyó.`,
     },
     map: {
       label: "Mapa de los elementos evaluados, por tamaño",
@@ -268,10 +267,14 @@ export const es: Messages = {
       app_cache: "Cachés de aplicaciones",
       removed_app: "Datos de aplicaciones eliminadas",
       app_data: "Datos de aplicaciones",
+      logs: "Archivos de registro",
+      temporary: "Archivos temporales",
       other: "Otros",
     },
     removedNote:
       "Las aplicaciones ya no están, pero sus datos siguen aquí. Comprueba que no los necesitas antes de moverlos.",
+    removedHeld: (app: string) =>
+      `${app} está en Cuarentena. Si la restauras, volverá a usar estos datos.`,
     commandNote:
       "Solo la herramienta correspondiente debería eliminar estos elementos. Abre uno para ejecutar su comando; antes comprueba qué elimina, porque no se puede deshacer.",
     status: {
@@ -576,7 +579,7 @@ export const es: Messages = {
     empty: "Cuarentena está vacía",
     emptyHint:
       "Los elementos que limpias se guardan aquí para que puedas restaurarlos si cambias de opinión.",
-    goCleanUp: "Abrir Explorar",
+    goCleanUp: "Abrir Almacenamiento",
     interrupted: (n: number) =>
       `La limpieza se detuvo a medias y Lumen no puede determinar dónde está ${n === 1 ? "este elemento" : `estos ${count(n)} elementos`}. Lumen no ${n === 1 ? "lo eliminó" : "los eliminó"}. Comprueba dónde ${n === 1 ? "estaba" : "estaban"}:`,
     selection: {
@@ -663,21 +666,14 @@ export const es: Messages = {
   apps: {
     order: { label: "Orden", name: "Por nombre", size: "Por tamaño" },
     title: "Apps",
-    desktopOnly: "Lumen muestra las apps instaladas en la app de escritorio.",
     reading: "Leyendo las apps instaladas…",
     readAgain: "Volver a leer",
     loadFailed: "Lumen no pudo leer las apps instaladas.",
     search: "Buscar apps",
-    showAll: (n: number) => `Mostrar dependencias y elementos ocultos (${n})`,
-    none: "Ninguna app coincide.",
     protected: "Parte del sistema",
     protectedTip: "Lumen nunca elimina esto.",
     partial: (names: string) =>
       `Algunas listas se leyeron solo en parte, así que pueden faltar apps: ${names}.`,
-    readOnly:
-      "Esta lista se lee de tu ordenador y se queda en él. Una app solo se mueve después de que lo confirmes.",
-    readOnlyAi:
-      "Mientras la revisión con IA está activada, se le envían el nombre, el editor y la versión de estas apps, sin rutas. Una app solo se mueve después de que lo confirmes.",
     move: {
       action: "Mover a Cuarentena…",
       title: (name: string) => `¿Mover «${name}» a Cuarentena?`,
@@ -694,6 +690,10 @@ export const es: Messages = {
       expires: (date: string) =>
         `Esta vista previa caduca el ${date}, 24 horas después de crearla.`,
       moved: (name: string) => `Se movió «${name}» a Cuarentena.`,
+      byHelper:
+        "Otra cuenta instaló esta app, así que el asistente de administrador de Lumen la vuelve a comprobar y la mueve a tu Cuarentena.",
+      helperHint:
+        "Otra cuenta instaló esta app. Para moverla, activa el asistente de administrador en Ajustes.",
       noSpace: "El espacio se libera al eliminar la app definitivamente de Cuarentena.",
       changed: "La app ha cambiado. Cierra esta vista previa y vuelve a comprobarla.",
       failedMove: "Lumen no pudo terminar de mover la app.",
@@ -711,7 +711,7 @@ export const es: Messages = {
         goes_to_quarantine:
           "Puedes restaurarla hasta que la elimines definitivamente. Lumen nunca la elimina automáticamente.",
         library_data_stays:
-          "Sus datos en ~/Library se conservan. Tras un nuevo análisis, puedes revisarlos en Explorar.",
+          "Sus datos en ~/Library se conservan. Tras un nuevo análisis, puedes revisarlos en Almacenamiento.",
       },
       locations: {
         source: "La app sigue en su ubicación original.",
@@ -734,6 +734,11 @@ export const es: Messages = {
         running: "La app está en ejecución. Ciérrala y vuelve a comprobarla.",
         store_unknown: "Lumen no pudo comprobar si esta unidad tiene un almacén de Cuarentena.",
         no_store_on_volume: "Esta unidad no tiene un almacén de Cuarentena.",
+        security_unknown: "Lumen no pudo comprobar si es software de seguridad.",
+        security_software: "Es software de seguridad. Elimínalo con su propio desinstalador.",
+        managed_unknown: "Lumen no pudo comprobar si tu organización gestiona esta app.",
+        managed:
+          "Tu organización puede gestionar esta app, así que Lumen la deja a su administrador.",
       },
     },
     facts: {
@@ -756,6 +761,22 @@ export const es: Messages = {
       needs: (n: number) => `Necesita ${count(n)} ${n === 1 ? "paquete más" : "paquetes más"}.`,
       background: (n: number) =>
         `${count(n)} ${n === 1 ? "elemento en segundo plano se ejecuta" : "elementos en segundo plano se ejecutan"} con ella.`,
+    },
+    relations: {
+      needs: "Lo que necesita",
+      neededBy: "Lo que lo necesita",
+      atLeast: (n: number) => `al menos ${count(n)}`,
+      unread: "Lumen no pudo leer los registros, así que no se sabe.",
+      verified: "verificado",
+      candidate: "uno de varios candidatos",
+      records: {
+        homebrew: "Homebrew",
+        receipt: "registro del instalador",
+        dpkg: "dpkg",
+        pacman: "pacman",
+        rpm: "RPM",
+        other: "otro registro",
+      },
     },
     ai: {
       explaining: "La revisión con IA está describiendo las apps…",
@@ -836,7 +857,8 @@ export const es: Messages = {
         title: "Asistente de administrador",
         intro:
           "Sirve para limpiar lo que necesita permisos de administrador, como apps que instaló otra cuenta. Las reglas de seguridad de Lumen no cambian y todo lo que se mueve se puede restaurar desde la Cuarentena.",
-        notYet: "Por ahora solo comprueba la conexión; no mueve nada.",
+        scope:
+          "Solo mueve apps que otra cuenta instaló en /Applications, tras volver a comprobarlas, a la Cuarentena de quien lo pidió. Cuando está activado, todas las cuentas de este Mac pueden usarlo.",
         off: "Desactivado.",
         waiting:
           "Permite Lumen en Ajustes del Sistema › General › Ítems de inicio. Te pedirá una contraseña de administrador.",
@@ -916,6 +938,7 @@ export const es: Messages = {
       "protect.in-use": "Se conserva: una aplicación en ejecución lo está usando.",
       "protect.app-running":
         "Se conserva: la aplicación a la que pertenece está en ejecución. Ciérrala y vuelve a analizar para limpiarlo.",
+      "protect.security-software": "Se conserva: pertenece a un software de seguridad.",
       "protect.in-use-partial":
         "Se conserva: ninguna aplicación visible para Lumen lo usa, pero Lumen no pudo comprobar todas las aplicaciones.",
       "protect.in-use-unknown": "Se conserva: Lumen no ha comprobado si algo lo está usando.",
@@ -957,6 +980,14 @@ export const es: Messages = {
         "Se conserva: contiene datos, ajustes o documentos propios de una aplicación, así que Lumen no lo toca.",
       "classify.orphan":
         "Requiere revisión: parece que la aplicación a la que pertenece está desinstalada.",
+      "classify.scratch":
+        "Requiere revisión: está en su carpeta de registros o de archivos temporales.",
+      "classify.scratch-recent":
+        "Conservado: cambió hace poco, así que algo podría necesitarlo todavía.",
+      "classify.scratch-age-unknown":
+        "Conservado: Lumen no pudo saber cuándo cambió por última vez.",
+      "classify.scratch-report":
+        "Conservado: es o contiene un informe de bloqueo o de diagnóstico que podría necesitar.",
       "jev.demote": "Requiere revisión: la revisión con IA recomendó actuar con cautela.",
     },
   },

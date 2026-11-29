@@ -346,6 +346,18 @@ pub enum PackageRelationKind {
         /// The package it installed.
         package: PackageId,
     },
+    /// It needs any one of these packages to run, and the record does not say
+    /// which one does: alternatives (dpkg's `a | b`), or a name that other
+    /// packages provide (a virtual package). Never resolved to one of them:
+    /// each is a candidate, none is verified.
+    DependsOnOneOf {
+        /// The packages that could meet the need, as the record names them
+        /// or as the packages that provide the name.
+        packages: Vec<PackageId>,
+        /// Whether the package itself declares the need, rather than through
+        /// another dependency; `None` where the record does not say.
+        direct: Option<bool>,
+    },
 }
 
 /// Which record a relation was read from.
@@ -380,6 +392,18 @@ pub enum RelationMethod {
     /// The installer receipt's file list (its bill of materials) records the
     /// bundle's `Contents/Info.plist` as a file it installed.
     ReceiptFileList,
+    /// dpkg's status file lists it under the package's `Depends` or
+    /// `Pre-Depends`, matched to the installed packages of that name and
+    /// those that `Provides` it.
+    DpkgStatus,
+    /// pacman's local database (`/var/lib/pacman/local/<package>/desc`)
+    /// lists it under the package's `%DEPENDS%`, matched to the installed
+    /// packages of that name and those whose `%PROVIDES%` name it.
+    PacmanLocalDatabase,
+    /// The RPM database lists it among the package's requirements, matched
+    /// to the installed packages of that name, those that provide it, and
+    /// for a file, those that own it.
+    RpmDatabase,
 }
 
 /// Whether a relation was recorded or inferred.
@@ -400,7 +424,10 @@ impl RelationMethod {
             Self::HomebrewRuntimeDependencies
             | Self::CaskUninstallArtifacts
             | Self::CaskDefinition
-            | Self::ReceiptFileList => RelationBasis::Recorded,
+            | Self::ReceiptFileList
+            | Self::DpkgStatus
+            | Self::PacmanLocalDatabase
+            | Self::RpmDatabase => RelationBasis::Recorded,
             Self::CaskDefaultAppFolder => RelationBasis::Inferred,
         }
     }

@@ -20,6 +20,7 @@ const BY_RULE: { readonly [R in RuleId]: Certainty } = {
   "protect.cloud-backed": "resolved",
   "protect.in-use": "resolved",
   "protect.app-running": "resolved",
+  "protect.security-software": "resolved",
   "protect.in-use-partial": "partial",
   "protect.in-use-unknown": "unknown",
   "protect.not-observed": "unknown",
@@ -44,6 +45,11 @@ const BY_RULE: { readonly [R in RuleId]: Certainty } = {
   "classify.app-cache": "resolved",
   "classify.app-state": "resolved",
   "classify.orphan": "resolved",
+  "classify.scratch": "resolved",
+  "classify.scratch-recent": "resolved",
+  // Lumen could not read when it last changed.
+  "classify.scratch-age-unknown": "unknown",
+  "classify.scratch-report": "resolved",
   // AI review's caution is a guess, never a measurement.
   "jev.demote": "partial",
 };

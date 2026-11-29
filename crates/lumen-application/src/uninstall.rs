@@ -30,7 +30,7 @@ use lumen_domain::{
 pub const RULE: &str = "uninstall.macos-app";
 
 /// The version of [`gate`], recorded as the decision's policy version.
-pub const GATE_VERSION: PolicyVersion = PolicyVersion::new(1, 0, 0);
+pub const GATE_VERSION: PolicyVersion = PolicyVersion::new(1, 2, 0);
 
 /// Domain separation for [`Binding::hash`].
 const HASH_DOMAIN: &[u8] = b"lumen.uninstall/1\0";
@@ -109,6 +109,17 @@ pub enum Ineligible {
     StoreUnknown,
     /// Its volume has no quarantine store, so it cannot be moved by renaming.
     NoStoreOnVolume,
+    /// Whether it is security software could not be told.
+    SecurityUnknown,
+    /// It is security software: its signature carries the Endpoint Security
+    /// entitlement (ADR-0060 rule 4, owner decision 2026-11-16).
+    SecuritySoftware,
+    /// Whether an organization manages it could not be told.
+    ManagedUnknown,
+    /// An organization may manage it: the Mac is enrolled in MDM, or managed
+    /// preferences exist for it (ADR-0060 rule 4, owner decision
+    /// 2026-11-16).
+    Managed,
 }
 
 /// Fresh, read-only evidence about one bundle, gathered right before the
@@ -134,6 +145,11 @@ pub struct BundleEvidence {
     pub running: Option<bool>,
     /// Its volume has a quarantine store.
     pub store_on_volume: Option<bool>,
+    /// Its signature carries the Endpoint Security entitlement.
+    pub security_software: Option<bool>,
+    /// An organization may manage it (MDM enrollment or managed
+    /// preferences).
+    pub managed: Option<bool>,
 }
 
 /// Why the gate refused: at least one reason, in a fixed order.
@@ -240,11 +256,60 @@ pub fn gate(evidence: &BundleEvidence) -> Result<(), Refusal> {
         Some(false) => refuse(Ineligible::NoStoreOnVolume),
         None => refuse(Ineligible::StoreUnknown),
     }
+    match evidence.security_software {
+        Some(false) => {}
+        Some(true) => refuse(Ineligible::SecuritySoftware),
+        None => refuse(Ineligible::SecurityUnknown),
+    }
+    match evidence.managed {
+        Some(false) => {}
+        Some(true) => refuse(Ineligible::Managed),
+        None => refuse(Ineligible::ManagedUnknown),
+    }
     if reasons.is_empty() {
         Ok(())
     } else {
         Err(Refusal(reasons.into_iter().collect()))
     }
+}
+
+/// Who moves an app the gate admits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mover {
+    /// Lumen itself, with the person's rights (ADR-0062).
+    Lumen,
+    /// Lumen's helper, because another account owns the app and every other
+    /// check passed (ADR-0063 rule 2). The helper decides again itself.
+    Helper,
+}
+
+/// Who may move the app `evidence` describes: Lumen if [`gate`] passes, or
+/// Lumen's helper if `helper_ready`, the app is directly in `/Applications`
+/// (the only folder the helper takes apps from, ADR-0063 rule 2) and the one
+/// refusal is that another account owns it.
+///
+/// # Errors
+///
+/// The gate's [`Refusal`] otherwise.
+pub fn mover(evidence: &BundleEvidence, helper_ready: bool) -> Result<Mover, Refusal> {
+    match gate(evidence) {
+        Ok(()) => Ok(Mover::Lumen),
+        Err(refusal)
+            if helper_ready
+                && in_applications(&evidence.path)
+                && refusal.reasons() == [Ineligible::NotOwnedByUser] =>
+        {
+            Ok(Mover::Helper)
+        }
+        Err(refusal) => Err(refusal),
+    }
+}
+
+/// Whether `path` is one name directly in `/Applications`.
+fn in_applications(path: &RawPath) -> bool {
+    path.as_bytes()
+        .strip_prefix(b"/Applications/")
+        .is_some_and(|leaf| !leaf.is_empty() && !leaf.contains(&b'/'))
 }
 
 /// What a person confirms about the app, besides the plan's own fields: the
@@ -270,6 +335,10 @@ pub struct Binding<'a> {
     pub reclaim: ReclaimEstimate,
     /// Every folder inside it was listed.
     pub size_complete: bool,
+    /// Lumen's helper moves it, because another account owns it (ADR-0063).
+    /// The person confirms who moves it, so a preview made for one is never
+    /// executed by the other.
+    pub by_helper: bool,
 }
 
 impl Binding<'_> {
@@ -288,6 +357,7 @@ impl Binding<'_> {
             "identity": self.identity,
             "reclaim": self.size_complete.then_some(self.reclaim),
             "size_complete": self.size_complete,
+            "by_helper": self.by_helper,
         });
         let bytes = serde_json::to_vec(&value)
             .unwrap_or_else(|e| unreachable!("binding serialization is infallible: {e}"));
@@ -364,6 +434,8 @@ mod tests {
             helpers: HelperFolder::ALL.map(|f| (f, Some(false))).into(),
             running: Some(false),
             store_on_volume: Some(true),
+            security_software: Some(false),
+            managed: Some(false),
         }
     }
 
@@ -436,7 +508,14 @@ mod tests {
     #[test]
     fn every_failed_or_unknown_check_refuses_with_its_reason() {
         type Change = fn(&mut BundleEvidence);
-        let cases: [(Change, Ineligible); 12] = [
+        let cases: [(Change, Ineligible); 16] = [
+            (
+                |e| e.security_software = Some(true),
+                Ineligible::SecuritySoftware,
+            ),
+            (|e| e.security_software = None, Ineligible::SecurityUnknown),
+            (|e| e.managed = Some(true), Ineligible::Managed),
+            (|e| e.managed = None, Ineligible::ManagedUnknown),
             (|e| e.directory = Some(false), Ineligible::NotABundle),
             (|e| e.directory = None, Ineligible::NotABundle),
             (
@@ -489,6 +568,8 @@ mod tests {
             helpers: BTreeMap::new(),
             running: None,
             store_on_volume: None,
+            security_software: None,
+            managed: None,
         };
         assert_eq!(
             refused(&evidence),
@@ -501,6 +582,8 @@ mod tests {
                 Ineligible::HelpersUnknown,
                 Ineligible::RunningUnknown,
                 Ineligible::StoreUnknown,
+                Ineligible::SecurityUnknown,
+                Ineligible::ManagedUnknown,
             ]
         );
     }
@@ -529,6 +612,7 @@ mod tests {
             identity: &one,
             reclaim: ReclaimEstimate::default(),
             size_complete: true,
+            by_helper: false,
         };
         assert_eq!(base.hash(), base.clone().hash(), "deterministic");
         let changed = [
@@ -567,9 +651,46 @@ mod tests {
                 size_complete: false,
                 ..base.clone()
             },
+            Binding {
+                by_helper: true,
+                ..base.clone()
+            },
         ];
         for other in changed {
             assert_ne!(other.hash(), base.hash(), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn the_helper_moves_only_what_only_the_owner_check_refuses() {
+        let path = "/Applications/Zed.app";
+        assert_eq!(mover(&eligible(path), false), Ok(Mover::Lumen));
+        assert_eq!(mover(&eligible(path), true), Ok(Mover::Lumen));
+        let mut other = eligible(path);
+        other.owned_by_user = Some(false);
+        assert_eq!(mover(&other, true), Ok(Mover::Helper));
+        // Only from `/Applications`: never a home folder's apps.
+        let mut home = eligible("/Users/ana/Applications/Zed.app");
+        home.owned_by_user = Some(false);
+        assert!(mover(&home, true).is_err());
+        assert_eq!(
+            mover(&other, false).map_err(|r| r.reasons().to_vec()),
+            Err(vec![Ineligible::NotOwnedByUser])
+        );
+        // Any other reason, an unknown owner included, keeps it refused.
+        let mut changes: Vec<fn(&mut BundleEvidence)> = vec![
+            |e| e.owned_by_user = None,
+            |e| e.running = Some(true),
+            |e| e.security_software = Some(true),
+            |e| e.managed = None,
+            |e| {
+                e.helpers.insert(HelperFolder::LoginItems, Some(true));
+            },
+        ];
+        for change in changes.drain(..) {
+            let mut evidence = other.clone();
+            change(&mut evidence);
+            assert!(mover(&evidence, true).is_err(), "{evidence:?}");
         }
     }
 

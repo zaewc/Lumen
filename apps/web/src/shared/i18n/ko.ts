@@ -64,7 +64,6 @@ export const ko = {
       quarantine: "격리함",
       atLeast: (size: string) => `최소 ${size}`,
       found: (n: string) => `${n}개 읽었어요`,
-      openExplore: "탐색 열기",
       showProgress: "진행 상황 보기",
       cleaned: (n: number, size: string) => `${items(n)}(${size})를 격리함으로 옮겼어요.`,
       none: "아직 검사하지 않았어요. 디스크를 검사하면 어떤 항목이 있는지와 판단 근거를 보여 줘요.",
@@ -88,7 +87,7 @@ export const ko = {
       ownCommand: "명령으로 정리",
       xcodeManage: "런타임은 Xcode › Settings › Components에서 관리해요.",
       dockerManage:
-        "Docker가 쓰지 않는다고 보는 공간에는 볼륨과 멈춘 컨테이너도 들어 있어서, 필요한 데이터가 있을 수 있어요. Docker 정리는 탐색에서 전체 명령을 확인한 뒤에만 실행하고, 볼륨은 남겨요.",
+        "Docker가 쓰지 않는다고 보는 공간에는 볼륨과 멈춘 컨테이너도 들어 있어서, 필요한 데이터가 있을 수 있어요. Docker 정리는 전체 명령을 확인한 뒤에만 실행하고, 볼륨은 남겨요.",
       sharedStoreNote:
         "프로젝트들이 이 저장소를 연결해 써요. 이 도구의 명령은 아직 쓰는 패키지를 남겨요.",
       cacheNote: "필요하면 다시 내려받아요.",
@@ -228,10 +227,13 @@ export const ko = {
     failed: "검사한 항목을 판단하지 못했어요. 파일은 모두 그대로 있어요.",
   },
   results: {
+    search: "이름, 경로, 앱 ID 검색",
     apps: {
       part: "앱 본체",
       proposed: (size: string) => `정리 제안 ${size}`,
       notMeasured: "크기 모름",
+      smallGroup: (n: number) => `작은 앱과 패키지 ${count(n)}개`,
+      systemGroup: (n: number) => `시스템 앱 ${count(n)}개`,
       checking: "옮길 수 있는지 확인하는 중…",
       refused: "이 앱은 지금 옮길 수 없어요.",
       moved: (n: number) => `앱 ${count(n)}개를 격리함으로 옮겼어요.`,
@@ -239,8 +241,6 @@ export const ko = {
       copiesMoved: (n: number) => `사본 ${count(n)}개를 격리함으로 옮겼어요.`,
       copiesNotMoved: (n: number) => `사본 ${count(n)}개는 옮기지 못했어요.`,
       title: "앱",
-      seeAll: "설치된 앱 모두 보기",
-      outside: (n: number) => `검사하지 않은 위치에 앱이 ${count(n)}개 더 있어요.`,
     },
     map: {
       label: "이번 검사에서 살펴본 항목 지도, 크기 기준",
@@ -262,9 +262,13 @@ export const ko = {
       app_cache: "앱 캐시",
       removed_app: "지운 앱이 남긴 데이터",
       app_data: "앱 데이터",
+      logs: "로그 파일",
+      temporary: "임시 파일",
       other: "기타",
     },
     removedNote: "앱은 이미 없지만 데이터는 남아 있어요. 필요 없는지 확인한 뒤 옮겨 주세요.",
+    removedHeld: (app: string) =>
+      `${app} 앱은 격리함에 있어요. 앱을 복원하면 이 데이터를 다시 써요.`,
     commandNote:
       "도구의 명령으로만 정리할 수 있는 항목이에요. 항목을 열어 명령을 실행할 수 있어요. 실행하면 되돌릴 수 없으니 무엇을 지우는지 먼저 확인해 주세요.",
     status: {
@@ -557,7 +561,7 @@ export const ko = {
     loadFailed: "격리함을 불러오지 못했어요.",
     empty: "격리함이 비어 있어요",
     emptyHint: "정리한 항목은 여기서 기다려요. 마음이 바뀌면 복원할 수 있어요.",
-    goCleanUp: "탐색 열기",
+    goCleanUp: "저장 공간 열기",
     interrupted: (n: number) =>
       `정리가 중간에 멈춰서 ${items(n)}가 어디 있는지 알 수 없어요. Lumen은 삭제하지 않았어요. 원래 있던 곳을 확인해 주세요.`,
     selection: {
@@ -640,20 +644,13 @@ export const ko = {
   apps: {
     order: { label: "정렬", name: "이름순", size: "크기순" },
     title: "앱",
-    desktopOnly: "설치된 앱 목록은 데스크톱 앱에서 볼 수 있어요.",
     reading: "설치된 앱을 읽고 있어요…",
     readAgain: "다시 읽기",
     loadFailed: "설치된 앱 목록을 읽지 못했어요.",
     search: "앱 검색",
-    showAll: (n: number) => `의존성과 숨은 항목 ${n}개도 보기`,
-    none: "찾는 앱이 없어요.",
     protected: "시스템 구성 요소",
     protectedTip: "Lumen은 이 항목을 지우지 않아요.",
     partial: (names: string) => `일부 목록은 다 읽지 못해서 빠진 앱이 있을 수 있어요: ${names}.`,
-    readOnly:
-      "이 목록은 컴퓨터에서 읽었고 컴퓨터 밖으로 나가지 않아요. 앱은 직접 확인한 뒤에만 옮겨요.",
-    readOnlyAi:
-      "AI 검토가 켜져 있는 동안에는 이 앱들의 이름, 게시자, 버전을 경로 없이 AI 검토로 보내요. 앱은 직접 확인한 뒤에만 옮겨요.",
     move: {
       action: "격리함으로 옮기기…",
       title: (name: string) => `${name} 앱을 격리함으로 옮길까요?`,
@@ -668,6 +665,9 @@ export const ko = {
       atLeast: (size: string) => `최소 ${size}`,
       expires: (date: string) => `미리보기는 만든 뒤 24시간이 지난 ${date}까지 쓸 수 있어요.`,
       moved: (name: string) => `${name} 앱을 격리함으로 옮겼어요.`,
+      byHelper:
+        "다른 계정이 설치한 앱이라서, Lumen의 관리자 권한 도우미가 다시 확인한 뒤 내 격리함으로 옮겨요.",
+      helperHint: "다른 계정이 설치한 앱이에요. 옮기려면 설정에서 관리자 권한 도우미를 켜 주세요.",
       noSpace: "디스크 공간은 격리함에서 앱을 영구 삭제할 때 생겨요.",
       changed: "앱이 달라졌어요. 미리보기를 닫고 다시 확인해 주세요.",
       failedMove: "앱을 격리함으로 옮기는 작업을 끝내지 못했어요.",
@@ -683,7 +683,7 @@ export const ko = {
         goes_to_quarantine:
           "영구 삭제하기 전까지 앱을 복원할 수 있어요. Lumen이 자동으로 지우지 않아요.",
         library_data_stays:
-          "~/Library의 앱 데이터는 그대로 둬요. 새로 검사한 뒤 탐색에서 살펴볼 수 있어요.",
+          "~/Library의 앱 데이터는 그대로 둬요. 새로 검사한 뒤 저장 공간에서 살펴볼 수 있어요.",
       },
       locations: {
         source: "앱은 원래 위치에 있어요.",
@@ -706,6 +706,10 @@ export const ko = {
         running: "앱이 실행 중이에요. 앱을 종료한 뒤 다시 확인해 주세요.",
         store_unknown: "이 드라이브에 격리함을 둘 수 있는지 확인하지 못했어요.",
         no_store_on_volume: "이 드라이브에는 격리함이 없어요.",
+        security_unknown: "보안 소프트웨어인지 확인하지 못했어요.",
+        security_software: "보안 소프트웨어예요. 앱에 있는 제거 프로그램으로 지워 주세요.",
+        managed_unknown: "조직이 이 앱을 관리하는지 확인하지 못했어요.",
+        managed: "조직에서 관리하는 앱일 수 있어서 관리자에게 맡겨요.",
       },
     },
     facts: {
@@ -727,6 +731,22 @@ export const ko = {
       neededByUnknown: "무엇이 이 패키지를 필요로 하는지 읽지 못했어요.",
       needs: (n: number) => `다른 패키지 ${count(n)}개가 필요해요.`,
       background: (n: number) => `백그라운드 항목 ${count(n)}개가 함께 실행돼요.`,
+    },
+    relations: {
+      needs: "필요로 하는 것",
+      neededBy: "이것을 필요로 하는 것",
+      atLeast: (n: number) => `최소 ${count(n)}개`,
+      unread: "기록을 읽지 못해서 알 수 없어요",
+      verified: "확인됨",
+      candidate: "여러 후보 중 하나",
+      records: {
+        homebrew: "Homebrew",
+        receipt: "설치 기록",
+        dpkg: "dpkg",
+        pacman: "pacman",
+        rpm: "RPM",
+        other: "다른 기록",
+      },
     },
     ai: {
       explaining: "AI 검토가 앱을 설명하고 있어요…",
@@ -804,7 +824,8 @@ export const ko = {
         title: "관리자 권한 도우미",
         intro:
           "다른 계정이 설치한 앱처럼 관리자 권한이 필요한 항목을 정리할 때 써요. 정리 규칙은 그대로이고, 옮긴 항목은 격리함에서 되돌릴 수 있어요.",
-        notYet: "아직은 연결만 확인하고, 아무것도 옮기지 않아요.",
+        scope:
+          "다른 계정이 /Applications에 설치한 앱만, 다시 확인한 뒤 요청한 사람의 격리함으로 옮겨요. 켜 두면 이 Mac의 모든 계정이 쓸 수 있어요.",
         off: "꺼져 있어요.",
         waiting:
           "시스템 설정 › 일반 › 로그인 항목에서 Lumen을 허용해 주세요. 관리자 암호가 필요해요.",
@@ -878,6 +899,7 @@ export const ko = {
       "protect.in-use": "유지: 실행 중인 프로그램이 쓰고 있어요.",
       "protect.app-running":
         "유지: 이 항목의 앱이 실행 중이에요. 앱을 끄고 다시 검사하면 정리할 수 있어요.",
+      "protect.security-software": "유지: 보안 소프트웨어의 항목이에요.",
       "protect.in-use-partial":
         "유지: Lumen이 확인한 프로그램 중에는 쓰는 곳이 없지만, 모든 프로그램을 확인하지는 못했어요.",
       "protect.in-use-unknown": "유지: 사용 중인지 아직 확인하지 않았어요.",
@@ -909,6 +931,10 @@ export const ko = {
       "classify.app-cache": "정리 제안: 앱의 캐시라서 앱이 다시 만들어요.",
       "classify.app-state": "유지: 앱의 데이터, 설정, 문서가 들어 있어서 Lumen이 건드리지 않아요.",
       "classify.orphan": "검토 필요: 이 항목을 쓰던 앱이 삭제된 것 같아요.",
+      "classify.scratch": "검토 필요: 로그 폴더나 임시 폴더에 있어요.",
+      "classify.scratch-recent": "유지: 최근에 바뀌어서 아직 쓰일 수 있어요.",
+      "classify.scratch-age-unknown": "유지: 마지막으로 언제 바뀌었는지 알 수 없어요.",
+      "classify.scratch-report": "유지: 필요할 수 있는 충돌 보고서나 진단 보고서가 들어 있어요.",
       "jev.demote": "검토 필요: AI 검토가 주의를 권했어요.",
     },
   },

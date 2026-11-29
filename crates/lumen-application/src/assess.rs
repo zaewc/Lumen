@@ -35,7 +35,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use lumen_domain::{
     AppDataKind, AppId, Basis, CleanupMechanism, EntryKind, Evidence, EvidenceId, Fact,
     FilesystemEntry, ItemNote, JevRequest, JevTrace, PathFlavor, PolicyDecision, Process,
-    Provenance, RawPath, Relationship, SourceName, Subject, Timestamp, Verdict, VolumeId,
+    Provenance, RawPath, Relationship, SourceName, Subject, Timestamp, UntrustedText, Verdict,
+    VolumeId,
 };
 use lumen_graph::{EvidenceBundle, Graph};
 use lumen_policy::{Context, KnowledgeClass, PolicyError, PolicyInput, evaluate, explain};
@@ -52,8 +53,9 @@ use crate::ports::{
 pub const BUNDLE_DEPTH: usize = 2;
 
 /// Whether `fact` makes a filesystem object worth deciding about: it says
-/// what the object is, or that it is a large folder nothing else names
-/// ([`crate::large`]).
+/// what the object is, that it is a large folder nothing else names
+/// ([`crate::large`]), or that it is an item of the user's log or temporary
+/// folder ([`crate::scratch`]).
 pub(crate) const fn identifies(fact: &Fact) -> bool {
     matches!(
         fact,
@@ -61,6 +63,7 @@ pub(crate) const fn identifies(fact: &Fact) -> bool {
             | Fact::AppDataLocation { .. }
             | Fact::VendorDeclaredCache { .. }
             | Fact::LargeUnrecognised { .. }
+            | Fact::ScratchLocation { .. }
     )
 }
 
@@ -448,6 +451,21 @@ pub struct Assessed {
     /// Whether closing the processes that use it would let the policy propose
     /// it ([`FreeWhenClosed`]). Display only: nothing decides from it.
     pub free_when_closed: Option<FreeWhenClosed>,
+    /// What Lumen's own uninstall records say about the removed app that
+    /// left it, if Lumen removed that app ([`RemovedAppRecord`]). Display
+    /// only: nothing decides from it.
+    pub removed_app: Option<RemovedAppRecord>,
+}
+
+/// What Lumen recorded when it moved an app into Quarantine (ADR-0062), as
+/// shown with the data that app left (ADR-0068, design Q3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedAppRecord {
+    /// The app's display name when it was moved, if it had one.
+    pub name: Option<UntrustedText>,
+    /// Whether the app is still held in Quarantine, so restoring it would
+    /// use this data again.
+    pub held: bool,
 }
 
 /// Probes `candidate`, assembles its input and decides it. Jev is consulted
@@ -465,8 +483,27 @@ pub async fn decide_candidate(
     clock: &dyn Clock,
     request: &dyn Fn(&PolicyInput) -> Option<JevRequest>,
 ) -> Result<Assessed, PolicyError> {
+    decide_candidate_with(candidate, &[], sources, probes, judge, clock, request).await
+}
+
+/// [`decide_candidate`] with `read_now`, facts about `candidate` read again
+/// just before a move (ADR-0070), added to the probed ones.
+///
+/// # Errors
+///
+/// Only the policy's own programming errors; callers treat them as `Keep`.
+pub async fn decide_candidate_with(
+    candidate: &FilesystemEntry,
+    read_now: &[Evidence],
+    sources: &Sources<'_>,
+    probes: &Probes<'_>,
+    judge: &dyn JudgeModel,
+    clock: &dyn Clock,
+    request: &dyn Fn(&PolicyInput) -> Option<JevRequest>,
+) -> Result<Assessed, PolicyError> {
     let observed_at = clock.now();
     let (in_use, mut fresh) = probe(candidate, probes, observed_at);
+    fresh.extend_from_slice(read_now);
     fresh.extend(running_evidence(candidate, sources, probes, observed_at));
     let (input, relationships) = assembled(candidate, &fresh, sources);
     let consulted = match (judge.descriptor(), request(&input)) {
@@ -495,6 +532,7 @@ pub async fn decide_candidate(
         relationships,
         note: None,
         note_trace: None,
+        removed_app: None,
     })
 }
 
