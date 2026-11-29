@@ -46,17 +46,22 @@ Chosen option: **1**.
   the command up itself and runs it only if the latest assessment has an item that
   entry matched. The command must not wait for input: Docker's entry becomes
   `docker system prune --force`, and that is also what the page shows.
-- **Finding the program:** the directories of the user's login-shell `PATH` (read by
-  running the login shell with a fixed script and no other input), then the usual
-  install locations; the first executable regular file named after the program, by
-  absolute path. On Windows, the process's `PATH` with its executable extensions. If
-  none is found, the app says the tool is not installed.
+- **Finding the program:** only the fixed install folders (`/opt/homebrew/bin`,
+  `/usr/local/bin`, `/usr/bin`, `/bin`); the first executable regular file named
+  after the program that group and others cannot write, by absolute path. Never the
+  login shell, which runs the user's `~/.zshenv` as a child of the app and so
+  hands anything planted there the app's macOS privacy grants (full-disk access
+  included), and never a folder the user's own tools write to (`~/.local/bin`,
+  `~/.cargo/bin`, `~/Library/pnpm`). On Windows, the process's `PATH` with its
+  executable extensions. If none is found, the app says the tool is not installed.
+  *Amended 2026-11-29 after a private report; this replaces the earlier login-shell
+  lookup. Tools installed only under the user's home are no longer found.*
 - **Running:** as the user, with the arguments passed directly (no shell; on Windows,
   `.cmd` shims are run by the standard library with its argument escaping), standard
   input closed, in the home folder, with a 15-minute limit after which it is stopped.
   The last 8 KB of its output is kept and shown. One command runs at a time.
 - **In the app:** next to each command, a "Run command" button. It opens a confirmation
-  with the full command, that it cannot be undone and that Lumen cannot restore what
+  with the full command, led by the program's absolute path, that it cannot be undone and that Lumen cannot restore what
   it removes, and for Docker what `docker system prune` removes (stopped containers,
   unused networks, dangling images and unused build cache). Afterwards the app shows
   whether it succeeded, the output, and that a new scan shows the space freed.

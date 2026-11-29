@@ -534,9 +534,10 @@ pub(crate) async fn run_tool_command(
             return Err(CommandError::new("another command is still running"));
         };
         let paths: Vec<_> = targets.iter().map(|(path, _)| path.clone()).collect();
-        crate::confirmation::tool(&command, &paths, &*prompt)?;
         let home =
             std::env::home_dir().ok_or_else(|| CommandError::new("the home folder is unknown"))?;
+        let program = lumen_app::tools::locate(&command, &home).map_err(CommandError::new)?;
+        crate::confirmation::tool(&command, &program, &paths, &*prompt)?;
         let run =
             lumen_app::tools::run_measured(&command, &home, lumen_app::tools::TIME_LIMIT, &targets)
                 .map_err(CommandError::new)?;
