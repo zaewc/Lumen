@@ -198,6 +198,31 @@ pub fn run(command: &ToolCommand, home: &Path, limit: Duration) -> Result<ToolRu
     run_with_dirs(command, home, limit, &search_dirs(home))
 }
 
+/// Runs `command` as the exact `program` the user confirmed (from
+/// [`locate`]), never looking the name up again. Refuses if that file is no
+/// longer a runnable file others cannot write.
+fn run_located(
+    command: &ToolCommand,
+    program: &Path,
+    home: &Path,
+    limit: Duration,
+) -> Result<ToolRun, ToolError> {
+    if !runnable(program) {
+        return Err(ToolError::NotFound(command.program.clone()));
+    }
+    let dirs = search_dirs(home);
+    let mut process = process(program, &command.args, home);
+    process.env("PATH", std::env::join_paths(&dirs)?);
+    let run = run_command(process, program, limit)?;
+    tracing::info!(
+        entry = %command.entry,
+        success = run.success,
+        timed_out = run.timed_out,
+        "tool command finished"
+    );
+    Ok(run)
+}
+
 /// Run a confirmed command and observe its matched volumes. Read failures do
 /// not fail cleanup; tool failures still report any observed space change.
 ///
@@ -205,11 +230,12 @@ pub fn run(command: &ToolCommand, home: &Path, limit: Duration) -> Result<ToolRu
 /// The same errors as [`run`].
 pub fn run_measured(
     command: &ToolCommand,
+    program: &Path,
     home: &Path,
     limit: Duration,
     targets: &[(lumen_domain::RawPath, lumen_domain::VolumeId)],
 ) -> Result<ToolRun, ToolError> {
-    observe_run(targets, || run(command, home, limit))
+    observe_run(targets, || run_located(command, program, home, limit))
 }
 
 fn observe_run(
@@ -544,6 +570,28 @@ mod tests {
         assert!(run.success, "{}", run.output);
         assert!(!run.output.contains("CARGO"), "{}", run.output);
         assert!(!run.output.contains("SHELL="), "{}", run.output);
+        Ok(())
+    }
+
+    #[test]
+    fn the_confirmed_program_runs_and_a_changed_one_does_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fx = fixture();
+        let command = ToolCommand {
+            entry: "fixture".into(),
+            tool: "Fixture".into(),
+            program: "tool".into(),
+            args: Vec::new(),
+            removes_data: false,
+        };
+        let program = script(&fx, "bin/tool", "printf ran");
+        let run = run_located(&command, &program, fx.root(), Duration::from_secs(10))?;
+        assert_eq!(run.output, "ran");
+        let gone = fx.path("bin/missing")?;
+        assert!(matches!(
+            run_located(&command, &gone, fx.root(), Duration::from_secs(10)),
+            Err(ToolError::NotFound(_))
+        ));
         Ok(())
     }
 

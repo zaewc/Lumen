@@ -538,9 +538,14 @@ pub(crate) async fn run_tool_command(
             std::env::home_dir().ok_or_else(|| CommandError::new("the home folder is unknown"))?;
         let program = lumen_app::tools::locate(&command, &home).map_err(CommandError::new)?;
         crate::confirmation::tool(&command, &program, &paths, &*prompt)?;
-        let run =
-            lumen_app::tools::run_measured(&command, &home, lumen_app::tools::TIME_LIMIT, &targets)
-                .map_err(CommandError::new)?;
+        let run = lumen_app::tools::run_measured(
+            &command,
+            &program,
+            &home,
+            lumen_app::tools::TIME_LIMIT,
+            &targets,
+        )
+        .map_err(CommandError::new)?;
         Ok(ToolRunView::from(run))
     })
     .await
